@@ -575,10 +575,12 @@ async function pdfPages(d){
     box(PDF_M+half+gap,half,"Após o pagamento",Q,hh);
   }
   pages.forEach((cv,i)=>{
-    const g=cv.getContext("2d");g.strokeStyle=PDF_C.line;g.lineWidth=2;g.beginPath();g.moveTo(PDF_M,PDF_H-140);g.lineTo(PDF_W-PDF_M,PDF_H-140);g.stroke();
-    g.textAlign="center";g.fillStyle=PDF_C.navy;g.font="bold 24px Arial, Helvetica, sans-serif";g.fillText("Vaporeasy · estética automotiva em domicílio",PDF_W/2,PDF_H-92);
-    g.fillStyle=PDF_C.muted;g.font="22px Arial, Helvetica, sans-serif";g.fillText("Cuidado automotivo com discrição, conveniência e responsabilidade.",PDF_W/2,PDF_H-56);
-    if(pages.length>1){g.textAlign="right";g.fillText((i+1)+"/"+pages.length,PDF_W-PDF_M,PDF_H-56)}
+    const g=cv.getContext("2d");g.strokeStyle=PDF_C.line;g.lineWidth=2;g.beginPath();g.moveTo(PDF_M,PDF_H-150);g.lineTo(PDF_W-PDF_M,PDF_H-150);g.stroke();
+    const ct=[st.cnpj?"CNPJ "+st.cnpj:"",st.email||""].filter(Boolean).join(" · ");
+    g.textAlign="center";g.fillStyle=PDF_C.navy;g.font="bold 24px Arial, Helvetica, sans-serif";g.fillText("Vaporeasy · estética automotiva em domicílio",PDF_W/2,PDF_H-102);
+    g.fillStyle=PDF_C.ink;g.font="22px Arial, Helvetica, sans-serif";if(ct)g.fillText(ct,PDF_W/2,PDF_H-70);
+    g.fillStyle=PDF_C.muted;g.font="21px Arial, Helvetica, sans-serif";g.fillText("Cuidado automotivo com discrição, conveniência e responsabilidade.",PDF_W/2,PDF_H-38);
+    if(pages.length>1){g.textAlign="right";g.fillText((i+1)+"/"+pages.length,PDF_W-PDF_M,PDF_H-38)}
   });
   return pages;
 }
@@ -629,7 +631,7 @@ function vAjustes(){
     '<div class="card"><div class="row sb"><h3 style="margin:0">Equipe</h3><button class="btn sm" data-act="edit-team" data-id="">+ Pessoa</button></div>'+
       (tm.length?tm.map(([id,t])=>row("edit-team",id,t.name,"Aparece na agenda e no modo técnico")).join(""):'<div class="empty">Nenhum integrante cadastrado.</div>')+"</div>"+
     '<div class="card"><h3>Dados para cobrança</h3><p class="muted small" style="margin-top:0">Aparecem no texto da cobrança enviada ao cliente.</p><div class="form">'+
-      '<label>Chave Pix<input id="s-pix" value="'+esc(st.pix||"")+'"></label><label>Favorecido<input id="s-holder" value="'+esc(st.holder||"")+'"></label><label>Banco, agência e conta (opcional)<input id="s-bank" value="'+esc(st.bank||"")+'"></label>'+
+      '<label>Chave Pix<input id="s-pix" value="'+esc(st.pix||"")+'"></label><label>Favorecido<input id="s-holder" value="'+esc(st.holder||"")+'"></label><label>Banco, agência e conta (opcional)<input id="s-bank" value="'+esc(st.bank||"")+'"></label><label>CNPJ<input id="s-cnpj" inputmode="numeric" value="'+esc(st.cnpj||"")+'"></label><label>E-mail da empresa<input id="s-email" type="email" value="'+esc(st.email||"")+'"></label>'+
       '<button class="btn primary" data-act="save-settings">Salvar dados</button></div></div>'+
     ''+
     (U.admin?'<div class="card"><h3>Backup dos dados</h3><p class="muted small" style="margin-top:0">Baixe uma cópia de tudo (clientes, carros, agenda, cobranças, recibos). Faça isso toda semana e guarde o arquivo fora do app.</p><div class="actions"><button class="btn" data-act="backup-dl">Baixar backup</button><button class="btn" data-act="backup-copy">Copiar backup</button></div><textarea id="bk-box" readonly style="display:none;width:100%;height:90px;margin-top:8px;font:12px monospace"></textarea></div>':"")+
@@ -966,7 +968,7 @@ const ACT={
     U.imp=null;toast("Importados: "+nc+" clientes e "+nv+" veículos.");render();
   }),
   "archive":b=>run(async()=>{await dbUpd(b.dataset.col,b.dataset.id,{active:false});closeSheet();toast("Arquivado. O histórico continua preservado.");render()}),
-  "save-settings":()=>run(async()=>{await dbSet("settings","main",{pix:$("#s-pix").value.trim(),holder:$("#s-holder").value.trim(),bank:$("#s-bank").value.trim()});toast("Dados salvos.")})
+  "save-settings":()=>run(async()=>{await dbSet("settings","main",{pix:$("#s-pix").value.trim(),holder:$("#s-holder").value.trim(),bank:$("#s-bank").value.trim(),cnpj:$("#s-cnpj").value.trim(),email:$("#s-email").value.trim()});toast("Dados salvos.")})
 };
 
 function buildDoc(mode,c,items,total){
@@ -987,7 +989,7 @@ function buildDoc(mode,c,items,total){
     L.push("Pagamento recebido"+(last?" em "+dBR(last.slice(0,10)):"")+(ms.length?" · "+ms.join(", "):""));
     if(st.holder)L.push("Favorecido: "+st.holder);
   }
-  L.push("");L.push("Vaporeasy · cuidado automotivo com discrição, conveniência e responsabilidade.");
+  L.push("");if(st.cnpj||st.email)L.push([st.cnpj?"CNPJ "+st.cnpj:"",st.email||""].filter(Boolean).join(" · "));L.push("Vaporeasy · cuidado automotivo com discrição, conveniência e responsabilidade.");
   return L.join("\n");
 }
 
