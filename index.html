@@ -501,6 +501,7 @@ async function pdfPages(d){
   const logo=await pdfLogo(),st=S.settings.main||{},cl=client(d.clientId),isR=d.kind==="recibo";
   const items=(d.items||[]).map(id=>S.billing[id]).filter(Boolean).sort((a,b)=>(a.date||"").localeCompare(b.date||""));
   const isPlan=!isR&&items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence),pc=isPlan?items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):"";
+  const sameC=!isR&&!isPlan&&items.length>0&&items.every(i=>i.competence&&i.competence===items[0].competence),mname=sameC?monthLabel(items[0].competence).split(" ")[0].toUpperCase():"",ttl=isR?"RECIBO":isPlan?"RENOVAÇÃO DO PLANO":sameC?"RESUMO DE "+mname:"RESUMO DE SERVIÇOS";
   const issued=(d.createdAt||"").slice(0,10);
   const pages=[];let c,y;
   const newPage=first=>{
@@ -509,14 +510,14 @@ async function pdfPages(d){
     const g=c.createLinearGradient(0,0,PDF_W,0);g.addColorStop(0,PDF_C.navy);g.addColorStop(1,PDF_C.cyan);c.fillStyle=g;c.fillRect(0,0,PDF_W,16);
     if(first){
       if(logo){const h=170,w=h*logo.width/logo.height;c.drawImage(logo,PDF_M,56,w,h)}
-      c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,isPlan?44:54,true);c.fillText(isR?"RECIBO":isPlan?"RENOVAÇÃO DO PLANO":"COBRANÇA",PDF_W-PDF_M,112);
+      c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,ttl.length>14?44:54,true);c.fillText(ttl,PDF_W-PDF_M,112);
       c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText("Emitido em "+dBR(issued),PDF_W-PDF_M,156);
       const t=isR?"PAGO":isPlan?"MENSALIDADE · "+pc:"AGUARDANDO PAGAMENTO";pdfFont(c,22,true);const tw=c.measureText(t).width+44;
       pdfRR(c,PDF_W-PDF_M-tw,178,tw,44,22);c.fillStyle=isR?"#dff5e6":isPlan?"#e4f4fb":"#fff3d6";c.fill();c.lineWidth=2;c.strokeStyle=isR?"#8fd3a8":isPlan?"#8fcbe6":"#f0c36a";c.stroke();
       c.fillStyle=isR?"#12683a":isPlan?"#04688f":"#8a5a00";c.textAlign="center";c.fillText(t,PDF_W-PDF_M-tw/2,208);
       c.textAlign="left";y=290;
     }else{
-      c.textAlign="left";c.fillStyle=PDF_C.navy;pdfFont(c,30,true);c.fillText((isR?"RECIBO":"COBRANÇA")+" · "+cl.name+" (continuação)",PDF_M,96);y=150;
+      c.textAlign="left";c.fillStyle=PDF_C.navy;pdfFont(c,30,true);c.fillText(ttl+" · "+cl.name+" (continuação)",PDF_M,96);y=150;
     }
   };
   const tableHead=()=>{
@@ -532,6 +533,7 @@ async function pdfPages(d){
   c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);const allM=items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
   const lbl=allM?(isR?"MENSALIDADES PAGAS":"SEU PLANO")+" · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS");
   c.fillText(lbl,PDF_M,y);y+=22;
+  if(!isR&&!isPlan&&items.length){const g={};items.forEach(i=>{g[(i.desc||"")+"|"+i.gross]=1});const one=Object.keys(g).length===1;y+=18;c.fillStyle=PDF_C.ink;pdfFont(c,27,true);c.textAlign="left";c.fillText(items.length+(items.length===1?" serviço realizado":" serviços realizados")+(sameC?" em "+monthLabel(items[0].competence).split(" ")[0]:"")+(one?" · "+brl(items[0].gross)+" cada":""),PDF_M,y);y+=26}
   tableHead();
   const LIM=PDF_H-190;let z=0;
   for(const it of items){
@@ -1193,13 +1195,15 @@ const ACT={
 function buildDoc(mode,c,items,total){
   const st=S.settings.main||{},L=[];
   const isPlan=mode==="cobranca"&&items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
-  L.push(mode==="cobranca"?(isPlan?"RENOVAÇÃO DO PLANO":"COBRANÇA")+" — Vaporeasy · estética automotiva em domicílio":"RECIBO — Vaporeasy · estética automotiva em domicílio");
+  const sameC=mode==="cobranca"&&!isPlan&&items.length>0&&items.every(i=>i.competence&&i.competence===items[0].competence);
+  L.push(mode==="cobranca"?(isPlan?"RENOVAÇÃO DO PLANO":sameC?"RESUMO DE "+monthLabel(items[0].competence).split(" ")[0].toUpperCase():"RESUMO DE SERVIÇOS")+" — Vaporeasy · estética automotiva em domicílio":"RECIBO — Vaporeasy · estética automotiva em domicílio");
   L.push("Cliente: "+c.name);
   L.push("");
   items.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")).forEach(i=>{
     L.push(dBR(i.date)+" · "+vehicle(i.vehicleId).label+" · "+i.desc+" · "+brl(i.gross));
     if(i.discount>0)L.push("   Desconto"+(i.discountReason?" ("+i.discountReason+")":"")+": − "+brl(i.discount));
   });
+  if(mode==="cobranca"&&!isPlan&&items.length){const g={};items.forEach(i=>{g[(i.desc||"")+"|"+i.gross]=1});L.push("",items.length+(items.length===1?" serviço realizado":" serviços realizados")+(sameC?" em "+monthLabel(items[0].competence).split(" ")[0]:"")+(Object.keys(g).length===1?" · "+brl(items[0].gross)+" cada":""))}
   if(isPlan)L.push("","Referente a "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4)+".");
   L.push("");L.push((isPlan?"VALOR DO MÊS: ":"TOTAL: ")+brl(total));L.push("");
   if(mode==="cobranca"){
