@@ -526,7 +526,7 @@ async function pdfPages(d){
   newPage(true);
   c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText("CLIENTE",PDF_M,y);y+=46;
   c.fillStyle=PDF_C.ink;pdfFont(c,38,true);c.fillText(cl.name,PDF_M,y);y+=38;
-  const sub=[cl.condo,cl.apt].filter(Boolean).join(" · ");
+  const sub="";
   if(sub){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText(sub,PDF_M,y);y+=34}
   y+=34;
   c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);const allM=items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
@@ -691,7 +691,7 @@ async function qPdfPages(q){
   newPage(true);
   c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText("CLIENTE",PDF_M,y);y+=46;
   c.fillStyle=PDF_C.ink;pdfFont(c,38,true);c.fillText(cl.name,PDF_M,y);y+=38;
-  const sub=[cl.condo,cl.apt].filter(Boolean).join(" · ");
+  const sub="";
   if(sub){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText(sub,PDF_M,y);y+=34}
   if(v){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText("Veículo: "+v.label+(v.plate?" · "+v.plate:""),PDF_M,y);y+=34}
   y+=34;
@@ -1194,7 +1194,7 @@ function buildDoc(mode,c,items,total){
   const st=S.settings.main||{},L=[];
   const isPlan=mode==="cobranca"&&items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
   L.push(mode==="cobranca"?(isPlan?"RENOVAÇÃO DO PLANO":"COBRANÇA")+" — Vaporeasy · estética automotiva em domicílio":"RECIBO — Vaporeasy · estética automotiva em domicílio");
-  L.push("Cliente: "+c.name+([c.condo,c.apt].filter(Boolean).length?" ("+[c.condo,c.apt].filter(Boolean).join(" · ")+")":""));
+  L.push("Cliente: "+c.name);
   L.push("");
   items.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")).forEach(i=>{
     L.push(dBR(i.date)+" · "+vehicle(i.vehicleId).label+" · "+i.desc+" · "+brl(i.gross));
