@@ -540,7 +540,7 @@ async function pdfPages(d){
     if(z%2===1){c.fillStyle=PDF_C.zebra;c.fillRect(PDF_M,y,PDF_W-2*PDF_M,h)}
     c.fillStyle=PDF_C.ink;pdfFont(c,25,false);c.textAlign="left";
     c.fillText(dBR(it.date),PDF_M+16,y+40);
-    let s=vt;while(c.measureText(s).width>420&&s.length>4)s=s.slice(0,-2);if(s!==vt)s+="…";c.fillText(s,PDF_M+190,y+40);
+    let s=vt;if(c.measureText(s).width>420)s=v.label;const s0=s;while(c.measureText(s).width>420&&s.length>4)s=s.slice(0,-2);if(s!==s0)s+="…";c.fillText(s,PDF_M+190,y+40);
     let sv=it.desc||"";while(c.measureText(sv).width>300&&sv.length>4)sv=sv.slice(0,-2);if(sv!==(it.desc||""))sv+="…";c.fillText(sv,PDF_M+640,y+40);
     c.textAlign="right";c.fillText(brl(it.gross),PDF_W-PDF_M-16,y+40);
     if(hasD){c.fillStyle=PDF_C.muted;pdfFont(c,22,false);c.textAlign="left";c.fillText("Desconto"+(it.discountReason?" ("+it.discountReason+")":""),PDF_M+190,y+76);c.textAlign="right";c.fillText("− "+brl(it.discount),PDF_W-PDF_M-16,y+76)}
