@@ -500,6 +500,7 @@ function pdfSlug(s){return String(s||"").normalize("NFD").replace(/[\u0300-\u036
 async function pdfPages(d){
   const logo=await pdfLogo(),st=S.settings.main||{},cl=client(d.clientId),isR=d.kind==="recibo";
   const items=(d.items||[]).map(id=>S.billing[id]).filter(Boolean).sort((a,b)=>(a.date||"").localeCompare(b.date||""));
+  const isPlan=!isR&&items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence),pc=isPlan?items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):"";
   const issued=(d.createdAt||"").slice(0,10);
   const pages=[];let c,y;
   const newPage=first=>{
@@ -508,11 +509,11 @@ async function pdfPages(d){
     const g=c.createLinearGradient(0,0,PDF_W,0);g.addColorStop(0,PDF_C.navy);g.addColorStop(1,PDF_C.cyan);c.fillStyle=g;c.fillRect(0,0,PDF_W,16);
     if(first){
       if(logo){const h=170,w=h*logo.width/logo.height;c.drawImage(logo,PDF_M,56,w,h)}
-      c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,54,true);c.fillText(isR?"RECIBO":"COBRANÇA",PDF_W-PDF_M,112);
+      c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,isPlan?44:54,true);c.fillText(isR?"RECIBO":isPlan?"RENOVAÇÃO DO PLANO":"COBRANÇA",PDF_W-PDF_M,112);
       c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText("Emitido em "+dBR(issued),PDF_W-PDF_M,156);
-      const t=isR?"PAGO":"PAGAMENTO PENDENTE";pdfFont(c,22,true);const tw=c.measureText(t).width+44;
-      pdfRR(c,PDF_W-PDF_M-tw,178,tw,44,22);c.fillStyle=isR?"#dff5e6":"#fff3d6";c.fill();c.lineWidth=2;c.strokeStyle=isR?"#8fd3a8":"#f0c36a";c.stroke();
-      c.fillStyle=isR?"#12683a":"#8a5a00";c.textAlign="center";c.fillText(t,PDF_W-PDF_M-tw/2,208);
+      const t=isR?"PAGO":isPlan?"MENSALIDADE · "+pc:"AGUARDANDO PAGAMENTO";pdfFont(c,22,true);const tw=c.measureText(t).width+44;
+      pdfRR(c,PDF_W-PDF_M-tw,178,tw,44,22);c.fillStyle=isR?"#dff5e6":isPlan?"#e4f4fb":"#fff3d6";c.fill();c.lineWidth=2;c.strokeStyle=isR?"#8fd3a8":isPlan?"#8fcbe6":"#f0c36a";c.stroke();
+      c.fillStyle=isR?"#12683a":isPlan?"#04688f":"#8a5a00";c.textAlign="center";c.fillText(t,PDF_W-PDF_M-tw/2,208);
       c.textAlign="left";y=290;
     }else{
       c.textAlign="left";c.fillStyle=PDF_C.navy;pdfFont(c,30,true);c.fillText((isR?"RECIBO":"COBRANÇA")+" · "+cl.name+" (continuação)",PDF_M,96);y=150;
@@ -529,7 +530,7 @@ async function pdfPages(d){
   if(sub){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText(sub,PDF_M,y);y+=34}
   y+=34;
   c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);const allM=items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
-  const lbl=allM?(isR?"MENSALIDADES PAGAS":"MENSALIDADES")+" · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS");
+  const lbl=allM?(isR?"MENSALIDADES PAGAS":"SEU PLANO")+" · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS");
   c.fillText(lbl,PDF_M,y);y+=22;
   tableHead();
   const LIM=PDF_H-190;let z=0;
@@ -548,13 +549,13 @@ async function pdfPages(d){
   }
   if(y+480>LIM){newPage(false);}
   y+=26;
-  const tl=isR?"TOTAL PAGO":"TOTAL A PAGAR",tv=brl(d.total);
+  const tl=isR?"TOTAL PAGO":isPlan?"VALOR DO MÊS":"TOTAL A PAGAR",tv=brl(d.total);
   pdfFont(c,22,false);const w1=c.measureText(tl).width;pdfFont(c,38,true);const w2=c.measureText(tv).width,bw=w1+w2+90;
   pdfRR(c,PDF_W-PDF_M-bw,y,bw,84,14);c.fillStyle=PDF_C.navy;c.fill();
   c.textAlign="left";c.fillStyle="#bcd9f0";pdfFont(c,22,false);c.fillText(tl,PDF_W-PDF_M-bw+30,y+53);
   c.fillStyle="#fff";pdfFont(c,38,true);c.fillText(tv,PDF_W-PDF_M-bw+30+w1+30,y+57);
   y+=84+54;
-  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText(isR?"PAGAMENTO":"COMO PAGAR",PDF_M,y);y+=24;
+  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText(isR?"PAGAMENTO":isPlan?"PARA RENOVAR":"COMO PAGAR",PDF_M,y);y+=24;
   const box=(x,w,title,lines,minH,dry)=>{
     c.font="26px Arial, Helvetica, sans-serif";const all=[];lines.forEach(l=>pdfWrap(c,l,w-48).forEach(x2=>all.push(x2)));
     const h=Math.max(70+all.length*40,minH||0);if(dry)return h;pdfRR(c,x,y,w,h,18);c.lineWidth=3;c.strokeStyle=PDF_C.cyan;c.stroke();
@@ -572,10 +573,10 @@ async function pdfPages(d){
     const half=(W-gap)/2,P=[];
     if(st.pix)P.push("Chave: "+st.pix);if(st.holder)P.push("Favorecido: "+st.holder);if(st.bank)P.push("Banco: "+st.bank);
     if(!P.length)P.push("Dados de pagamento não cadastrados.");
-    const Q=["Envie o comprovante por mensagem.","Emitiremos o recibo com a confirmação do valor recebido."];
+    const Q=isPlan?["Envie o comprovante por mensagem.","Confirmamos a renovação e enviamos o recibo."]:["Envie o comprovante por mensagem.","Emitiremos o recibo com a confirmação do valor recebido."];
     const hh=Math.max(box(0,half,"",P,0,true),box(0,half,"",Q,0,true));
     box(PDF_M,half,"Pix",P,hh);
-    box(PDF_M+half+gap,half,"Após o pagamento",Q,hh);
+    box(PDF_M+half+gap,half,isPlan?"Confirmação":"Após o pagamento",Q,hh);
   }
   pages.forEach((cv,i)=>{
     const g=cv.getContext("2d");g.strokeStyle=PDF_C.line;g.lineWidth=2;g.beginPath();g.moveTo(PDF_M,PDF_H-150);g.lineTo(PDF_W-PDF_M,PDF_H-150);g.stroke();
@@ -612,7 +613,7 @@ function pdfBuild(pages){
 async function docPdf(id,share){
   const d=S.docs[id];if(!d)throw new Error("Documento não encontrado.");
   const blob=pdfBuild(await pdfPages(d));
-  const name=(d.kind==="recibo"?"Recibo":"Cobranca")+"_Vaporeasy_"+pdfSlug(client(d.clientId).name)+"_"+(d.createdAt||"").slice(0,10)+".pdf";
+  const name=(d.kind==="recibo"?"Recibo":((d.items||[]).length&&(d.items||[]).every(i=>S.billing[i]&&S.billing[i].kind==="mensalidade")?"Renovacao":"Cobranca"))+"_Vaporeasy_"+pdfSlug(client(d.clientId).name)+"_"+(d.createdAt||"").slice(0,10)+".pdf";
   if(share){
     const f=new File([blob],name,{type:"application/pdf"});
     try{await navigator.share({files:[f],title:name})}catch(e){if(e&&e.name==="AbortError")return;throw new Error("Não foi possível compartilhar. Use Baixar PDF.")}
@@ -868,7 +869,7 @@ const SHEETS={
   },
   doc(id){
     const d=S.docs[id];if(!d)return;
-    openSheet(d.kind==="recibo"?"Recibo":"Cobrança",'<div class="docbox" id="doctext">'+esc(d.text)+'</div><div class="actions"><button class="btn primary" data-act="copy" data-text="'+esc(d.text)+'">Copiar texto</button><button class="btn" data-act="doc-pdf" data-id="'+id+'">Baixar PDF</button>'+(pdfCanShare()?'<button class="btn" data-act="doc-share" data-id="'+id+'">Compartilhar PDF</button>':'')+'<button class="btn" data-act="client-billing" data-id="'+d.clientId+'">Voltar</button>'+(waLink(client(d.clientId).phone,d.text)?'<a class="btn ok" href="'+waLink(client(d.clientId).phone,d.text)+'" target="_blank" rel="noopener">Enviar por WhatsApp</a>':"")+'</div><p class="muted small">Copie ou envie direto pelo WhatsApp do cliente.</p>',"doc",id);
+    openSheet(d.kind==="recibo"?"Recibo":(d.items||[]).length&&(d.items||[]).every(i=>S.billing[i]&&S.billing[i].kind==="mensalidade")?"Renovação do plano":"Cobrança",'<div class="docbox" id="doctext">'+esc(d.text)+'</div><div class="actions"><button class="btn primary" data-act="copy" data-text="'+esc(d.text)+'">Copiar texto</button><button class="btn" data-act="doc-pdf" data-id="'+id+'">Baixar PDF</button>'+(pdfCanShare()?'<button class="btn" data-act="doc-share" data-id="'+id+'">Compartilhar PDF</button>':'')+'<button class="btn" data-act="client-billing" data-id="'+d.clientId+'">Voltar</button>'+(waLink(client(d.clientId).phone,d.text)?'<a class="btn ok" href="'+waLink(client(d.clientId).phone,d.text)+'" target="_blank" rel="noopener">Enviar por WhatsApp</a>':"")+'</div><p class="muted small">Copie ou envie direto pelo WhatsApp do cliente.</p>',"doc",id);
   },
   editAppt(id){
     const a=S.appts[id];if(!a)return;
@@ -1191,14 +1192,16 @@ const ACT={
 
 function buildDoc(mode,c,items,total){
   const st=S.settings.main||{},L=[];
-  L.push(mode==="cobranca"?"COBRANÇA — Vaporeasy · estética automotiva em domicílio":"RECIBO — Vaporeasy · estética automotiva em domicílio");
+  const isPlan=mode==="cobranca"&&items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
+  L.push(mode==="cobranca"?(isPlan?"RENOVAÇÃO DO PLANO":"COBRANÇA")+" — Vaporeasy · estética automotiva em domicílio":"RECIBO — Vaporeasy · estética automotiva em domicílio");
   L.push("Cliente: "+c.name+([c.condo,c.apt].filter(Boolean).length?" ("+[c.condo,c.apt].filter(Boolean).join(" · ")+")":""));
   L.push("");
   items.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")).forEach(i=>{
     L.push(dBR(i.date)+" · "+vehicle(i.vehicleId).label+" · "+i.desc+" · "+brl(i.gross));
     if(i.discount>0)L.push("   Desconto"+(i.discountReason?" ("+i.discountReason+")":"")+": − "+brl(i.discount));
   });
-  L.push("");L.push("TOTAL: "+brl(total));L.push("");
+  if(isPlan)L.push("","Referente a "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4)+".");
+  L.push("");L.push((isPlan?"VALOR DO MÊS: ":"TOTAL: ")+brl(total));L.push("");
   if(mode==="cobranca"){
     if(st.pix)L.push("Pix: "+st.pix);if(st.holder)L.push("Favorecido: "+st.holder);if(st.bank)L.push(st.bank);
     if(!st.pix&&!st.holder)L.push("(Cadastre a chave Pix em Ajustes para aparecer aqui.)");
