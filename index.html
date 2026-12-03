@@ -487,6 +487,136 @@ async function changeUser(el){
   await loadUsers();render();
 }
 
+/* ---------- PDF de cobrança e recibo ---------- */
+const PDF_W=1240,PDF_H=1754,PDF_M=90;
+const PDF_C={navy:"#0a2a5c",cyan:"#00a0dc",ink:"#10263f",muted:"#4a6078",line:"#d9e3ee",zebra:"#f5f9fc"};
+function pdfCanShare(){try{return !!(navigator.canShare&&navigator.canShare({files:[new File(["x"],"a.pdf",{type:"application/pdf"})]}))}catch(_){return false}}
+function pdfLogo(){return new Promise(res=>{const el=document.querySelector("img.logo");if(!el||!el.src)return res(null);const im=new Image();im.onload=()=>res(im);im.onerror=()=>res(null);im.src=el.src})}
+function pdfRR(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
+function pdfWrap(c,text,maxW){const out=[];String(text).split("\n").forEach(par=>{let cur="";par.split(" ").forEach(w=>{const x=cur?cur+" "+w:w;if(!cur||c.measureText(x).width<=maxW)cur=x;else{out.push(cur);cur=w}});out.push(cur)});return out}
+function pdfFont(c,px,bold){c.font=(bold?"bold ":"")+px+"px Arial, Helvetica, sans-serif"}
+function pdfSlug(s){return String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9]+/g,"_").replace(/^_+|_+$/g,"")}
+async function pdfPages(d){
+  const logo=await pdfLogo(),st=S.settings.main||{},cl=client(d.clientId),isR=d.kind==="recibo";
+  const items=(d.items||[]).map(id=>S.billing[id]).filter(Boolean).sort((a,b)=>(a.date||"").localeCompare(b.date||""));
+  const issued=(d.createdAt||"").slice(0,10);
+  const pages=[];let c,y;
+  const newPage=first=>{
+    const cv=document.createElement("canvas");cv.width=PDF_W;cv.height=PDF_H;c=cv.getContext("2d");pages.push(cv);
+    c.fillStyle="#fff";c.fillRect(0,0,PDF_W,PDF_H);
+    const g=c.createLinearGradient(0,0,PDF_W,0);g.addColorStop(0,PDF_C.navy);g.addColorStop(1,PDF_C.cyan);c.fillStyle=g;c.fillRect(0,0,PDF_W,16);
+    if(first){
+      if(logo){const h=170,w=h*logo.width/logo.height;c.drawImage(logo,PDF_M,56,w,h)}
+      c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,54,true);c.fillText(isR?"RECIBO":"COBRANÇA",PDF_W-PDF_M,112);
+      c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText("Emitido em "+dBR(issued),PDF_W-PDF_M,156);
+      const t=isR?"PAGO":"PAGAMENTO PENDENTE";pdfFont(c,22,true);const tw=c.measureText(t).width+44;
+      pdfRR(c,PDF_W-PDF_M-tw,178,tw,44,22);c.fillStyle=isR?"#dff5e6":"#fff3d6";c.fill();c.lineWidth=2;c.strokeStyle=isR?"#8fd3a8":"#f0c36a";c.stroke();
+      c.fillStyle=isR?"#12683a":"#8a5a00";c.textAlign="center";c.fillText(t,PDF_W-PDF_M-tw/2,208);
+      c.textAlign="left";y=290;
+    }else{
+      c.textAlign="left";c.fillStyle=PDF_C.navy;pdfFont(c,30,true);c.fillText((isR?"RECIBO":"COBRANÇA")+" · "+cl.name+" (continuação)",PDF_M,96);y=150;
+    }
+  };
+  const tableHead=()=>{
+    c.fillStyle=PDF_C.navy;c.fillRect(PDF_M,y,PDF_W-2*PDF_M,56);c.fillStyle="#fff";pdfFont(c,22,true);c.textAlign="left";
+    c.fillText("DATA",PDF_M+16,y+36);c.fillText("VEÍCULO",PDF_M+190,y+36);c.fillText("SERVIÇO",PDF_M+640,y+36);c.textAlign="right";c.fillText("VALOR",PDF_W-PDF_M-16,y+36);c.textAlign="left";y+=56;
+  };
+  newPage(true);
+  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText("CLIENTE",PDF_M,y);y+=46;
+  c.fillStyle=PDF_C.ink;pdfFont(c,38,true);c.fillText(cl.name,PDF_M,y);y+=38;
+  const sub=[cl.condo,cl.apt].filter(Boolean).join(" · ");
+  if(sub){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText(sub,PDF_M,y);y+=34}
+  y+=34;
+  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS",PDF_M,y);y+=22;
+  tableHead();
+  const LIM=PDF_H-190;let z=0;
+  for(const it of items){
+    const v=vehicle(it.vehicleId),vt=v.label+(v.plate?" · "+v.plate:""),hasD=it.discount>0,h=hasD?96:64;
+    if(y+h>LIM){newPage(false);tableHead();z=0}
+    if(z%2===1){c.fillStyle=PDF_C.zebra;c.fillRect(PDF_M,y,PDF_W-2*PDF_M,h)}
+    c.fillStyle=PDF_C.ink;pdfFont(c,25,false);c.textAlign="left";
+    c.fillText(dBR(it.date),PDF_M+16,y+40);
+    let s=vt;while(c.measureText(s).width>420&&s.length>4)s=s.slice(0,-2);if(s!==vt)s+="…";c.fillText(s,PDF_M+190,y+40);
+    let sv=it.desc||"";while(c.measureText(sv).width>300&&sv.length>4)sv=sv.slice(0,-2);if(sv!==(it.desc||""))sv+="…";c.fillText(sv,PDF_M+640,y+40);
+    c.textAlign="right";c.fillText(brl(it.gross),PDF_W-PDF_M-16,y+40);
+    if(hasD){c.fillStyle=PDF_C.muted;pdfFont(c,22,false);c.textAlign="left";c.fillText("Desconto"+(it.discountReason?" ("+it.discountReason+")":""),PDF_M+190,y+76);c.textAlign="right";c.fillText("− "+brl(it.discount),PDF_W-PDF_M-16,y+76)}
+    c.strokeStyle=PDF_C.line;c.lineWidth=2;c.beginPath();c.moveTo(PDF_M,y+h);c.lineTo(PDF_W-PDF_M,y+h);c.stroke();
+    y+=h;z++;
+  }
+  if(y+480>LIM){newPage(false);}
+  y+=26;
+  const tl=isR?"TOTAL PAGO":"TOTAL A PAGAR",tv=brl(d.total);
+  pdfFont(c,22,false);const w1=c.measureText(tl).width;pdfFont(c,38,true);const w2=c.measureText(tv).width,bw=w1+w2+90;
+  pdfRR(c,PDF_W-PDF_M-bw,y,bw,84,14);c.fillStyle=PDF_C.navy;c.fill();
+  c.textAlign="left";c.fillStyle="#bcd9f0";pdfFont(c,22,false);c.fillText(tl,PDF_W-PDF_M-bw+30,y+53);
+  c.fillStyle="#fff";pdfFont(c,38,true);c.fillText(tv,PDF_W-PDF_M-bw+30+w1+30,y+57);
+  y+=84+54;
+  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText(isR?"PAGAMENTO":"COMO PAGAR",PDF_M,y);y+=24;
+  const box=(x,w,title,lines,minH,dry)=>{
+    c.font="26px Arial, Helvetica, sans-serif";const all=[];lines.forEach(l=>pdfWrap(c,l,w-48).forEach(x2=>all.push(x2)));
+    const h=Math.max(70+all.length*40,minH||0);if(dry)return h;pdfRR(c,x,y,w,h,18);c.lineWidth=3;c.strokeStyle=PDF_C.cyan;c.stroke();
+    c.fillStyle=PDF_C.navy;pdfFont(c,27,true);c.fillText(title,x+24,y+46);
+    c.fillStyle=PDF_C.ink;pdfFont(c,25,false);all.forEach((l,i)=>c.fillText(l,x+24,y+88+i*40));return h;
+  };
+  const W=PDF_W-2*PDF_M,gap=26;
+  if(isR){
+    const ms=[...new Set(items.map(i=>i.method).filter(Boolean))],last=items.map(i=>i.paidAt||"").sort().pop();
+    const L=["Recebemos de "+cl.name+" o valor de "+brl(d.total)+", referente aos serviços acima."];
+    if(last)L.push("Recebido em "+dBR(last.slice(0,10))+(ms.length?" · "+ms.join(", "):""));
+    if(st.holder)L.push("Favorecido: "+st.holder);
+    box(PDF_M,W,"Pagamento recebido",L);
+  }else{
+    const half=(W-gap)/2,P=[];
+    if(st.pix)P.push("Chave: "+st.pix);if(st.holder)P.push("Favorecido: "+st.holder);if(st.bank)P.push("Banco: "+st.bank);
+    if(!P.length)P.push("Dados de pagamento não cadastrados.");
+    const Q=["Envie o comprovante por mensagem.","Emitiremos o recibo com a confirmação do valor recebido."];
+    const hh=Math.max(box(0,half,"",P,0,true),box(0,half,"",Q,0,true));
+    box(PDF_M,half,"Pix",P,hh);
+    box(PDF_M+half+gap,half,"Após o pagamento",Q,hh);
+  }
+  pages.forEach((cv,i)=>{
+    const g=cv.getContext("2d");g.strokeStyle=PDF_C.line;g.lineWidth=2;g.beginPath();g.moveTo(PDF_M,PDF_H-140);g.lineTo(PDF_W-PDF_M,PDF_H-140);g.stroke();
+    g.textAlign="center";g.fillStyle=PDF_C.navy;g.font="bold 24px Arial, Helvetica, sans-serif";g.fillText("Vaporeasy · estética automotiva em domicílio",PDF_W/2,PDF_H-92);
+    g.fillStyle=PDF_C.muted;g.font="22px Arial, Helvetica, sans-serif";g.fillText("Cuidado automotivo com discrição, conveniência e responsabilidade.",PDF_W/2,PDF_H-56);
+    if(pages.length>1){g.textAlign="right";g.fillText((i+1)+"/"+pages.length,PDF_W-PDF_M,PDF_H-56)}
+  });
+  return pages;
+}
+function pdfBuild(pages){
+  const enc=new TextEncoder(),parts=[],offs=[];let len=0;
+  const push=u=>{parts.push(u);len+=u.length},str=s=>push(enc.encode(s));
+  const n=pages.length,W=595.28,H=841.89;
+  str("%PDF-1.4\n");
+  const obj=(id,fn)=>{offs[id]=len;str(id+" 0 obj\n");fn();str("\nendobj\n")};
+  obj(1,()=>str("<< /Type /Catalog /Pages 2 0 R >>"));
+  obj(2,()=>str("<< /Type /Pages /Count "+n+" /Kids ["+pages.map((_,i)=>(3+3*i)+" 0 R").join(" ")+"] >>"));
+  pages.forEach((cv,i)=>{
+    const pid=3+3*i,cid=4+3*i,iid=5+3*i;
+    const b64=cv.toDataURL("image/jpeg",0.92).split(",")[1],bin=atob(b64),jpg=new Uint8Array(bin.length);for(let k=0;k<bin.length;k++)jpg[k]=bin.charCodeAt(k);
+    const content="q "+W+" 0 0 "+H+" 0 0 cm /Im0 Do Q";
+    obj(pid,()=>str("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+W+" "+H+"] /Resources << /XObject << /Im0 "+iid+" 0 R >> >> /Contents "+cid+" 0 R >>"));
+    obj(cid,()=>str("<< /Length "+content.length+" >>\nstream\n"+content+"\nendstream"));
+    obj(iid,()=>{str("<< /Type /XObject /Subtype /Image /Width "+cv.width+" /Height "+cv.height+" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+jpg.length+" >>\nstream\n");push(jpg);str("\nendstream")});
+  });
+  const total=3+3*n,xr=len;
+  str("xref\n0 "+total+"\n0000000000 65535 f \n");
+  for(let id=1;id<total;id++)str(String(offs[id]).padStart(10,"0")+" 00000 n \n");
+  str("trailer\n<< /Size "+total+" /Root 1 0 R >>\nstartxref\n"+xr+"\n%%EOF");
+  return new Blob(parts,{type:"application/pdf"});
+}
+async function docPdf(id,share){
+  const d=S.docs[id];if(!d)throw new Error("Documento não encontrado.");
+  const blob=pdfBuild(await pdfPages(d));
+  const name=(d.kind==="recibo"?"Recibo":"Cobranca")+"_Vaporeasy_"+pdfSlug(client(d.clientId).name)+"_"+(d.createdAt||"").slice(0,10)+".pdf";
+  if(share){
+    const f=new File([blob],name,{type:"application/pdf"});
+    try{await navigator.share({files:[f],title:name})}catch(e){if(e&&e.name==="AbortError")return;throw new Error("Não foi possível compartilhar. Use Baixar PDF.")}
+    return;
+  }
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("PDF gerado.");
+}
+
 /* ---------- ajustes ---------- */
 function vAjustes(){
   const link=location.href.split("#")[0]+"#tecnico";
@@ -595,7 +725,7 @@ const SHEETS={
   },
   doc(id){
     const d=S.docs[id];if(!d)return;
-    openSheet(d.kind==="recibo"?"Recibo":"Cobrança",'<div class="docbox" id="doctext">'+esc(d.text)+'</div><div class="actions"><button class="btn primary" data-act="copy" data-text="'+esc(d.text)+'">Copiar texto</button><button class="btn" data-act="client-billing" data-id="'+d.clientId+'">Voltar</button>'+(waLink(client(d.clientId).phone,d.text)?'<a class="btn ok" href="'+waLink(client(d.clientId).phone,d.text)+'" target="_blank" rel="noopener">Enviar por WhatsApp</a>':"")+'</div><p class="muted small">Copie ou envie direto pelo WhatsApp do cliente.</p>',"doc",id);
+    openSheet(d.kind==="recibo"?"Recibo":"Cobrança",'<div class="docbox" id="doctext">'+esc(d.text)+'</div><div class="actions"><button class="btn primary" data-act="copy" data-text="'+esc(d.text)+'">Copiar texto</button><button class="btn" data-act="doc-pdf" data-id="'+id+'">Baixar PDF</button>'+(pdfCanShare()?'<button class="btn" data-act="doc-share" data-id="'+id+'">Compartilhar PDF</button>':'')+'<button class="btn" data-act="client-billing" data-id="'+d.clientId+'">Voltar</button>'+(waLink(client(d.clientId).phone,d.text)?'<a class="btn ok" href="'+waLink(client(d.clientId).phone,d.text)+'" target="_blank" rel="noopener">Enviar por WhatsApp</a>':"")+'</div><p class="muted small">Copie ou envie direto pelo WhatsApp do cliente.</p>',"doc",id);
   },
   editAppt(id){
     const a=S.appts[id];if(!a)return;
@@ -645,6 +775,8 @@ function previewAppt(){
 const ACT={
   "logout":()=>{SB.clear();location.reload()},
   "retry":()=>location.reload(),
+  "doc-pdf":b=>run(()=>docPdf(b.dataset.id,false)),
+  "doc-share":b=>run(()=>docPdf(b.dataset.id,true)),
   "day":b=>{U.day=addDays(U.day,Number(b.dataset.n));render()},
   "day-today":()=>{U.day=todayStr();render()},
   "month":b=>{U.month=addMonth(U.month,Number(b.dataset.n));render()},
