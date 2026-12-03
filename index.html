@@ -314,7 +314,7 @@ const SB={
   async users(){return this.api("/rest/v1/profiles?select=id,name,role,active&order=name")},
   async setUser(id,patch){
     const r=await this.api("/rest/v1/profiles?id=eq."+encodeURIComponent(id),{method:"PATCH",headers:{Prefer:"return=representation"},body:patch});
-    if(!r||!r.length)throw new Error("Não foi possível alterar: só o dono pode mudar acessos.");
+    if(!r||!r.length)throw new Error("Não foi possível alterar: só o administrador pode mudar acessos.");
   }
 };
 async function dbSet(col,id,data){if(!db)throw new Error("Sem conexão com o banco de dados.");await SB.set(col,id,data);S[col][id]=data}
@@ -344,14 +344,14 @@ function render(){
   const tabs=$("#tabs");
   tabs.hidden=!U.admin||U.tech;
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-current",b.dataset.tab===U.tab?"page":"false"));
-  const role=$("#role");role.hidden=!U.me;role.textContent=U.tech?"Técnico":U.owner?"Dono":U.admin?"Gestor":"Sem acesso";$("#logout").hidden=!U.me&&!U.noaccess;
+  const role=$("#role");role.hidden=!U.me;role.textContent=U.tech?"Técnico":U.owner?"Administrador":U.admin?"Gestor":"Sem acesso";$("#logout").hidden=!U.me&&!U.noaccess;
   $("#sub").textContent=U.login?"Entrar":U.tech?"Meus serviços":U.admin?({agenda:"Agenda",clientes:"Clientes e veículos",fin:"Financeiro",ajustes:"Ajustes"})[U.tab]:"Estética automotiva";
   let html="";
   if(U.login)html=viewLogin();
-  else if(U.noaccess)html='<div class="note bad">Seu acesso está desativado ou ainda não foi liberado. Fale com o dono do app.</div>';
+  else if(U.noaccess)html='<div class="note bad">Seu acesso está desativado ou ainda não foi liberado. Fale com o administrador do app.</div>';
   else if(U.neterr)html='<div class="note bad">Não foi possível conectar ao banco de dados. Verifique a internet.</div><div class="actions"><button class="btn primary" data-act="retry">Tentar de novo</button></div>';
   else if(!db)html='<div class="empty">Carregando…</div>';
-  else if(!U.admin&&!U.tech)html='<div class="note bad">Seu acesso não permite usar o app. Fale com o dono do app.</div>';
+  else if(!U.admin&&!U.tech)html='<div class="note bad">Seu acesso não permite usar o app. Fale com o administrador do app.</div>';
   else if(U.tech)html=vTech();
   else html=({agenda:vAgenda,clientes:vClientes,fin:vFin,ajustes:vAjustes})[U.tab]();
   $("#view").innerHTML=html;
@@ -464,17 +464,17 @@ function vFin(){
 
 function usersCard(){
   if(!U.owner)return "";
-  const opt=[["tecnico","Técnico"],["gestor","Gestor"],["dono","Dono"]];
+  const opt=[["tecnico","Técnico"],["gestor","Gestor"],["dono","Administrador"]];
   const rows=(U.users||[]).map(u=>{
     const me=SB.s&&u.id===SB.s.uid;
     return '<div class="row sb" style="padding:10px 0;border-top:1px solid var(--line);gap:8px;flex-wrap:wrap"><span class="t">'+esc(u.name||"(sem nome)")+(me?' <span class="muted small">(você)</span>':"")+'</span>'+
       '<span style="display:flex;align-items:center;gap:10px"><select data-user="'+esc(u.id)+'" data-field="role" aria-label="Perfil de '+esc(u.name||"")+'"'+(me?" disabled":"")+'>'+opt.map(o=>'<option value="'+o[0]+'"'+(u.role===o[0]?" selected":"")+">"+o[1]+"</option>").join("")+'</select>'+
       '<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-user="'+esc(u.id)+'" data-field="active"'+(u.active?" checked":"")+(me?" disabled":"")+'>Ativo</label></span></div>';
   }).join("");
-  return '<div class="card"><h3>Usuários e acessos</h3><p class="muted small" style="margin-top:0"><b>Técnico:</b> vê só a agenda e finaliza serviços, sem valores. <b>Gestor:</b> acesso a tudo, inclusive financeiro. <b>Dono:</b> como o gestor e também muda os acessos. Para adicionar uma pessoa nova, crie o usuário no Supabase (Authentication, Users) e ela aparece aqui para você escolher o perfil.</p>'+(rows||'<div class="empty">Carregando…</div>')+"</div>";
+  return '<div class="card"><h3>Usuários e acessos</h3><p class="muted small" style="margin-top:0"><b>Técnico:</b> vê só a agenda e finaliza serviços, sem valores. <b>Gestor:</b> acesso a tudo, inclusive financeiro. <b>Administrador:</b> como o gestor e também muda os acessos. Para adicionar uma pessoa nova, crie o usuário no Supabase (Authentication, Users) e ela aparece aqui para você escolher o perfil.</p>'+(rows||'<div class="empty">Carregando…</div>')+"</div>";
 }
 function viewLogin(){
-  return '<form class="card" data-form="login" autocomplete="on"><h3>Entrar</h3><p class="muted small" style="margin-top:0">Use o e-mail e a senha que o dono do app criou para você.</p><div class="form">'+
+  return '<form class="card" data-form="login" autocomplete="on"><h3>Entrar</h3><p class="muted small" style="margin-top:0">Use o e-mail e a senha que o administrador do app criou para você.</p><div class="form">'+
     '<label>E-mail<input id="lg-email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" value="'+esc(U.lgEmail||"")+'" required></label>'+
     '<label>Senha<input id="lg-pass" type="password" autocomplete="current-password" required></label>'+
     '<button class="btn primary" type="submit">Entrar</button></div>'+(U.loginErr?'<div class="note bad" style="margin-top:10px">'+esc(U.loginErr)+"</div>":"")+"</form>";
