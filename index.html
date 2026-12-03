@@ -527,7 +527,9 @@ async function pdfPages(d){
   const sub=[cl.condo,cl.apt].filter(Boolean).join(" · ");
   if(sub){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText(sub,PDF_M,y);y+=34}
   y+=34;
-  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS",PDF_M,y);y+=22;
+  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);const allM=items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
+  const lbl=allM?(isR?"MENSALIDADES PAGAS":"MENSALIDADES")+" · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS");
+  c.fillText(lbl,PDF_M,y);y+=22;
   tableHead();
   const LIM=PDF_H-190;let z=0;
   for(const it of items){
