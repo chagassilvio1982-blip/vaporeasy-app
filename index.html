@@ -253,8 +253,8 @@ const CARE=[{k:"bancos",n:"Limpeza de bancos (boas-vindas)",d:0},{k:"hidrat",n:"
 const waLink=(phone,text)=>{let d=String(phone||"").replace(/\D/g,"");if(!d)return"";if(d.length<=11)d="55"+d;return "https://wa.me/"+d+(text?"?text="+encodeURIComponent(text):"")};
 const addMonth=(m,n)=>{const t=(+m.slice(0,4))*12+(+m.slice(5,7)-1)+n;return Math.floor(t/12)+"-"+pad2(t%12+1)};
 
-const COLS=["clients","vehicles","services","team","appts","plans","billing","docs","expenses","settings"];
-const ADMIN_ONLY=["plans","billing","docs","expenses","settings"];
+const COLS=["clients","vehicles","services","team","appts","plans","billing","docs","expenses","settings","quotes"];
+const ADMIN_ONLY=["plans","billing","docs","expenses","settings","quotes"];
 const S={};COLS.forEach(c=>S[c]={});
 const U={tab:"agenda",day:todayStr(),month:todayStr().slice(0,7),admin:false,tech:false,teamId:"",q:"",sel:new Set(),loaded:0,sheet:null,ready:false};
 let db=null,pending=null;
@@ -457,6 +457,7 @@ function vFin(){
   h+='<div class="card"><h3>Como os números fecham</h3><table class="t"><tr><td>Faturado = serviços avulsos + mensalidades do mês</td><td>'+brl(sm.faturado)+"</td></tr><tr><td>(−) já recebido desses itens</td><td>"+brl(sm.recebidoDoMes)+"</td></tr><tr><td><b>(=) a receber</b></td><td>"+brl(sm.aberto)+"</td></tr></table>"+
     '<p class="muted small" style="margin:10px 0 0">Caixa mostra o que entrou neste mês'+(sm.recebidoDeOutros>0?", incluindo "+brl(sm.recebidoDeOutros)+" de meses anteriores":"")+(sm.pagoEmOutroMes>0?"; "+brl(sm.pagoEmOutroMes)+" dos itens deste mês foram pagos em outro mês":"")+". Serviços dentro do plano ("+sm.incluidos+") não geram cobrança extra.</p></div>";
   h+='<div class="card"><h3>Cobranças por cliente</h3>'+(cl.length?cl.map(([cid,x])=>'<button class="list-item" data-act="open-billing" data-id="'+cid+'"><span><span class="t">'+esc(client(cid).name)+'</span><br><span class="muted small">'+x.n+(x.n===1?" item":" itens")+"</span></span><span style=\"text-align:right\"><span class=\"amt\">"+(x.open>0?brl(x.open)+' <span class="chip open">aberto</span>':brl(x.paid)+' <span class="chip paid">pago</span>')+"</span></span></button>").join(""):'<div class="empty">Nada para cobrar neste mês.</div>')+"</div>";
+  h+=qCardHtml();
   h+='<div class="card"><div class="row sb"><h3 style="margin:0">Despesas</h3><button class="btn sm" data-act="new-expense">+ Despesa</button></div>'+
     (exp.length?exp.map(([id,e])=>'<div class="check"><div class="grow"><div style="font-weight:600'+(e.status==="void"?";text-decoration:line-through":"")+'">'+esc(e.desc)+'</div><div class="muted small">'+dBR(e.date)+" · "+esc(e.category||"Outros")+'</div></div><div class="amt">'+brl(e.amount)+"</div>"+(e.status==="void"?'<span class="chip">anulada</span>':'<button class="btn sm ghost" data-act="void-expense" data-id="'+id+'">Anular</button>')+"</div>").join(""):'<div class="empty">Sem despesas neste mês.</div>')+"</div>";
   return h;
@@ -621,6 +622,144 @@ async function docPdf(id,share){
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("PDF gerado.");
 }
 
+/* ---------- orcamentos ---------- */
+const Q_STATUS={enviado:"Enviado",aprovado:"Aprovado",recusado:"Recusado"};
+const qDraft=cid=>({type:"servico",clientId:cid||"",vehicleId:"",items:[{desc:"",price:""}],discount:"",planId:"",planFrom:todayStr(),notes:"",days:7});
+function qSync(){
+  const d=U.qd;if(!d||!$("#q-client"))return;
+  d.type=$("#q-type").value;d.clientId=$("#q-client").value;d.vehicleId=($("#q-veh")||{}).value||"";
+  if(d.type==="servico"){
+    d.items=d.items.map((_,i)=>({desc:($("#q-d-"+i)||{}).value||"",price:($("#q-p-"+i)||{}).value||""}));
+    d.discount=($("#q-disc")||{}).value||"";d.days=($("#q-days")||{}).value||"7";
+  }else{d.planId=($("#q-plan")||{}).value||"";d.planFrom=($("#q-from")||{}).value||todayStr()}
+  d.notes=($("#q-notes")||{}).value||"";
+}
+function qTotals(d){
+  if(d.type==="plano"){const p=S.plans[d.planId],v=S.vehicles[d.vehicleId];return{sub:planPrice(p,v),disc:0,total:planPrice(p,v)}}
+  let sub=0;d.items.forEach(i=>{sub+=cents(i.price)});const disc=Math.min(cents(d.discount),sub);
+  return{sub:sub/100,disc:disc/100,total:(sub-disc)/100};
+}
+function qExpired(q){return q.type==="servico"&&q.status==="enviado"&&q.validUntil&&q.validUntil<todayStr()}
+function qText(q){
+  const c=client(q.clientId),v=S.vehicles[q.vehicleId],st=S.settings.main||{};
+  const L=["*Vaporeasy · Orçamento*","Cliente: "+c.name];
+  if(v)L.push("Veículo: "+v.label+(v.plate?" · "+v.plate:""));
+  if(q.type==="plano"){
+    const p=S.plans[q.planId]||{};L.push("","Plano: "+(p.name||""),"Mensalidade: "+brl(q.total));
+    if(p.visits)L.push("Visitas por mês: "+p.visits);
+    if(q.planFrom)L.push("Início: "+dBR(q.planFrom));
+  }else{
+    L.push("");q.items.forEach(i=>L.push("• "+i.desc+": "+brl(i.price)));
+    if(q.discount>0)L.push("Desconto: − "+brl(q.discount));
+    L.push("","*Total: "+brl(q.total)+"*","Válido até "+dBR(q.validUntil));
+  }
+  if(q.notes)L.push("",q.notes);
+  if(st.pix)L.push("","Pix: "+st.pix);
+  return L.join("\n");
+}
+function qList(){return Object.entries(S.quotes||{}).filter(([,q])=>q.status!=="cancelado").sort((a,b)=>(b[1].createdAt||"").localeCompare(a[1].createdAt||"")||b[0].localeCompare(a[0]))}
+function qRowHtml(id,q){
+  const exp=qExpired(q),ch=exp?'<span class="chip bad">vencido</span>':'<span class="chip '+(q.status==="aprovado"?"paid":q.status==="recusado"?"":"open")+'">'+Q_STATUS[q.status]+"</span>";
+  return '<button class="list-item" data-act="open-quote" data-id="'+id+'"><span><span class="t">'+esc(client(q.clientId).name)+'</span><br><span class="muted small">'+(q.type==="plano"?"Plano · "+esc((S.plans[q.planId]||{}).name||""):"Serviços")+" · "+dBR(q.createdAt)+'</span></span><span style="text-align:right"><span class="amt">'+brl(q.total)+(q.type==="plano"?"/mês":"")+"</span><br>"+ch+"</span></button>";
+}
+function qCardHtml(){
+  const l=qList().slice(0,8);
+  return '<div class="card"><div class="row sb"><h3 style="margin:0">Orçamentos</h3><button class="btn sm" data-act="new-quote">+ Orçamento</button></div>'+
+    (l.length?l.map(([id,q])=>qRowHtml(id,q)).join(""):'<p class="muted small" style="margin:10px 0 0">Nenhum orçamento ainda.</p>')+"</div>";
+}
+
+/* PDF do orcamento */
+async function qPdfPages(q){
+  const logo=await pdfLogo(),st=S.settings.main||{},cl=client(q.clientId),v=S.vehicles[q.vehicleId],isP=q.type==="plano",p=S.plans[q.planId]||{};
+  const pages=[];let c,y;
+  const newPage=first=>{
+    const cv=document.createElement("canvas");cv.width=PDF_W;cv.height=PDF_H;c=cv.getContext("2d");pages.push(cv);
+    c.fillStyle="#fff";c.fillRect(0,0,PDF_W,PDF_H);
+    const g=c.createLinearGradient(0,0,PDF_W,0);g.addColorStop(0,PDF_C.navy);g.addColorStop(1,PDF_C.cyan);c.fillStyle=g;c.fillRect(0,0,PDF_W,16);
+    if(first){
+      if(logo){const h=170,w=h*logo.width/logo.height;c.drawImage(logo,PDF_M,56,w,h)}
+      c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,54,true);c.fillText("ORÇAMENTO",PDF_W-PDF_M,112);
+      c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText("Emitido em "+dBR(q.createdAt),PDF_W-PDF_M,156);
+      const t=isP?"PROPOSTA DE PLANO":"VÁLIDO ATÉ "+dBR(q.validUntil);pdfFont(c,22,true);const tw=c.measureText(t).width+44;
+      pdfRR(c,PDF_W-PDF_M-tw,178,tw,44,22);c.fillStyle="#e4f4fb";c.fill();c.lineWidth=2;c.strokeStyle="#8fcbe6";c.stroke();
+      c.fillStyle="#04688f";c.textAlign="center";c.fillText(t,PDF_W-PDF_M-tw/2,208);
+      c.textAlign="left";y=290;
+    }else{c.textAlign="left";c.fillStyle=PDF_C.navy;pdfFont(c,30,true);c.fillText("ORÇAMENTO · "+cl.name+" (continuação)",PDF_M,96);y=150}
+  };
+  const head=(a,b)=>{c.fillStyle=PDF_C.navy;c.fillRect(PDF_M,y,PDF_W-2*PDF_M,56);c.fillStyle="#fff";pdfFont(c,22,true);c.textAlign="left";c.fillText(a,PDF_M+16,y+36);c.textAlign="right";c.fillText(b,PDF_W-PDF_M-16,y+36);c.textAlign="left";y+=56};
+  newPage(true);
+  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText("CLIENTE",PDF_M,y);y+=46;
+  c.fillStyle=PDF_C.ink;pdfFont(c,38,true);c.fillText(cl.name,PDF_M,y);y+=38;
+  const sub=[cl.condo,cl.apt].filter(Boolean).join(" · ");
+  if(sub){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText(sub,PDF_M,y);y+=34}
+  if(v){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText("Veículo: "+v.label+(v.plate?" · "+v.plate:""),PDF_M,y);y+=34}
+  y+=34;
+  const LIM=PDF_H-190;
+  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText(isP?"PLANO DE ASSINATURA MENSAL":"SERVIÇOS ORÇADOS",PDF_M,y);y+=22;
+  head(isP?"PLANO":"SERVIÇO",isP?"MENSALIDADE":"VALOR");
+  const rows=isP?[{desc:p.name||"Plano",price:q.total}]:q.items;let z=0;
+  for(const it of rows){
+    const lines=(()=>{c.font="25px Arial, Helvetica, sans-serif";return pdfWrap(c,it.desc||"",PDF_W-2*PDF_M-260)})();
+    const h=Math.max(64,28+lines.length*34);
+    if(y+h>LIM){newPage(false);head(isP?"PLANO":"SERVIÇO",isP?"MENSALIDADE":"VALOR");z=0}
+    if(z%2===1){c.fillStyle=PDF_C.zebra;c.fillRect(PDF_M,y,PDF_W-2*PDF_M,h)}
+    c.fillStyle=PDF_C.ink;pdfFont(c,25,false);c.textAlign="left";lines.forEach((l,i)=>c.fillText(l,PDF_M+16,y+40+i*34));
+    c.textAlign="right";c.fillText(brl(it.price),PDF_W-PDF_M-16,y+40);
+    c.strokeStyle=PDF_C.line;c.lineWidth=2;c.beginPath();c.moveTo(PDF_M,y+h);c.lineTo(PDF_W-PDF_M,y+h);c.stroke();y+=h;z++;
+  }
+  if(isP&&(p.benefits||p.visits)){
+    y+=34;c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.textAlign="left";c.fillText("O QUE ESTÁ INCLUÍDO",PDF_M,y);y+=38;
+    const ben=[];if(p.visits)ben.push(p.visits+" visitas por mês");
+    String(p.benefits||"").split("\n").filter(b=>b.trim()&&!/^\(.*\)$/.test(b.trim())).forEach(b=>ben.push(b.trim()));
+    c.fillStyle=PDF_C.ink;pdfFont(c,25,false);
+    ben.forEach(b=>{pdfWrap(c,"• "+b,PDF_W-2*PDF_M-20).forEach((l,i)=>{if(y>LIM){newPage(false);c.fillStyle=PDF_C.ink;pdfFont(c,25,false)}c.fillText(i?"   "+l:l,PDF_M+10,y);y+=36})});
+  }
+  if(y+520>LIM){newPage(false)}
+  y+=20;
+  if(!isP&&q.discount>0){c.textAlign="right";c.fillStyle=PDF_C.muted;pdfFont(c,24,false);c.fillText("Desconto: − "+brl(q.discount),PDF_W-PDF_M-16,y+10);y+=40}
+  const tl=isP?"MENSALIDADE":"TOTAL",tv=brl(q.total);
+  pdfFont(c,22,false);const w1=c.measureText(tl).width;pdfFont(c,38,true);const w2=c.measureText(tv).width,bw=w1+w2+90;
+  pdfRR(c,PDF_W-PDF_M-bw,y,bw,84,14);c.fillStyle=PDF_C.navy;c.fill();
+  c.textAlign="left";c.fillStyle="#bcd9f0";pdfFont(c,22,false);c.fillText(tl,PDF_W-PDF_M-bw+30,y+53);
+  c.fillStyle="#fff";pdfFont(c,38,true);c.fillText(tv,PDF_W-PDF_M-bw+30+w1+30,y+57);
+  y+=84+54;
+  if(q.notes){c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText("OBSERVAÇÕES",PDF_M,y);y+=36;c.fillStyle=PDF_C.ink;pdfFont(c,25,false);pdfWrap(c,q.notes,PDF_W-2*PDF_M).forEach(l=>{c.fillText(l,PDF_M,y);y+=34});y+=30}
+  c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);c.fillText("CONDIÇÕES",PDF_M,y);y+=24;
+  const W=PDF_W-2*PDF_M,gap=26,half=(W-gap)/2;
+  const A=isP?["Cobrança mensal, enviada todo mês.","Início previsto: "+dBR(q.planFrom)+".","Sem prazo de validade."]:["Valores válidos até "+dBR(q.validUntil)+".","Serviço realizado no seu condomínio, com data combinada com você."];
+  const B=["Para aprovar, responda esta mensagem."];
+  if(st.pix){B.push("Pagamento via Pix: "+st.pix);if(st.holder)B.push("Favorecido: "+st.holder)}
+  const box=(x,title,lines,minH,dry)=>{
+    c.font="26px Arial, Helvetica, sans-serif";const all=[];lines.forEach(l=>pdfWrap(c,l,half-48).forEach(x2=>all.push(x2)));
+    const h=Math.max(70+all.length*40,minH||0);if(dry)return h;pdfRR(c,x,y,half,h,18);c.lineWidth=3;c.strokeStyle=PDF_C.cyan;c.stroke();
+    c.fillStyle=PDF_C.navy;pdfFont(c,27,true);c.fillText(title,x+24,y+46);
+    c.fillStyle=PDF_C.ink;pdfFont(c,25,false);all.forEach((l,i)=>c.fillText(l,x+24,y+88+i*40));return h;
+  };
+  const hh=Math.max(box(0,"",A,0,true),box(0,"",B,0,true));
+  box(PDF_M,isP?"Plano":"Validade",A,hh);box(PDF_M+half+gap,"Aprovação e pagamento",B,hh);
+  pages.forEach((cv,i)=>{
+    const g=cv.getContext("2d");g.strokeStyle=PDF_C.line;g.lineWidth=2;g.beginPath();g.moveTo(PDF_M,PDF_H-150);g.lineTo(PDF_W-PDF_M,PDF_H-150);g.stroke();
+    const ct=[st.cnpj?"CNPJ "+st.cnpj:"",st.email||""].filter(Boolean).join(" · ");
+    g.textAlign="center";g.fillStyle=PDF_C.navy;g.font="bold 24px Arial, Helvetica, sans-serif";g.fillText("Vaporeasy · estética automotiva em domicílio",PDF_W/2,PDF_H-102);
+    g.fillStyle=PDF_C.ink;g.font="22px Arial, Helvetica, sans-serif";if(ct)g.fillText(ct,PDF_W/2,PDF_H-70);
+    g.fillStyle=PDF_C.muted;g.font="21px Arial, Helvetica, sans-serif";g.fillText("Cuidado automotivo com discrição, conveniência e responsabilidade.",PDF_W/2,PDF_H-38);
+    if(pages.length>1){g.textAlign="right";g.fillText((i+1)+"/"+pages.length,PDF_W-PDF_M,PDF_H-38)}
+  });
+  return pages;
+}
+async function quotePdf(id,share){
+  const q=S.quotes[id];if(!q)throw new Error("Orçamento não encontrado.");
+  const blob=pdfBuild(await qPdfPages(q));
+  const name="Orcamento_Vaporeasy_"+pdfSlug(client(q.clientId).name)+"_"+(q.createdAt||"")+".pdf";
+  if(share){
+    const f=new File([blob],name,{type:"application/pdf"});
+    try{await navigator.share({files:[f],title:name})}catch(e){if(e&&e.name==="AbortError")return;throw new Error("Não foi possível compartilhar. Use Baixar PDF.")}
+    return;
+  }
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("PDF gerado.");
+}
+
 /* ---------- ajustes ---------- */
 function vAjustes(){
   const link=location.href.split("#")[0]+"#tecnico";
@@ -689,7 +828,7 @@ const SHEETS={
       '<button class="btn primary full" data-act="save-client" data-id="'+(id||"")+'">Salvar cliente</button></div>'+
       (id?'<div class="sep" style="margin:16px 0"></div><div class="row sb"><h3>Veículos</h3><button class="btn sm" data-act="edit-vehicle" data-cid="'+id+'" data-id="">+ Veículo</button></div>'+
         (vs.length?vs.map(([vid,v])=>{const p=S.plans[v.planId];return '<button class="list-item" data-act="edit-vehicle" data-cid="'+id+'" data-id="'+vid+'"><span><span class="t">'+esc(v.label)+'</span><br><span class="muted small">'+esc([v.plate||"sem placa",SIZE[v.size],v.ppf?"PPF":""].filter(Boolean).join(" · "))+"</span></span>"+(p?'<span class="chip open">'+esc(p.name)+"</span>":'<span class="chip">Avulso</span>')+"</button>"}).join(""):'<div class="empty">Nenhum veículo ainda.</div>')+
-        '<div class="actions"><button class="btn" data-act="new-appt-for" data-id="'+id+'">Agendar para este cliente</button><button class="btn" data-act="open-billing" data-id="'+id+'">Ver cobranças</button>'+(waLink(c.phone)?'<a class="btn" href="'+waLink(c.phone)+'" target="_blank" rel="noopener">WhatsApp</a>':"")+'</div><button class="btn ghost danger full" style="margin-top:12px" data-act="archive-client" data-id="'+id+'">Arquivar cliente</button>':""),"client",id);
+        '<div class="actions"><button class="btn" data-act="new-appt-for" data-id="'+id+'">Agendar para este cliente</button>'+(U.admin?'<button class="btn" data-act="new-quote" data-id="'+id+'">Novo orçamento</button>':"")+'<button class="btn" data-act="open-billing" data-id="'+id+'">Ver cobranças</button>'+(waLink(c.phone)?'<a class="btn" href="'+waLink(c.phone)+'" target="_blank" rel="noopener">WhatsApp</a>':"")+'</div><button class="btn ghost danger full" style="margin-top:12px" data-act="archive-client" data-id="'+id+'">Arquivar cliente</button>':""),"client",id);
   },
   vehicle(arg){
     const v=S.vehicles[arg.id]||{};
@@ -754,6 +893,55 @@ const SHEETS={
   },
   simple(cfg){
     openSheet(cfg.title,'<div class="form">'+cfg.body+"</div>","simple",cfg);
+  },
+  quote(arg){
+    if(arg&&arg.fresh)U.qd=qDraft(arg.clientId);
+    const d=U.qd||(U.qd=qDraft(""));
+    const cl=activeList("clients");
+    if(!cl.length){openSheet("Novo orçamento",'<div class="note">Cadastre um cliente antes.</div>',"quote");return}
+    if(!d.clientId||!S.clients[d.clientId])d.clientId=cl[0][0];
+    const vs=vehiclesOf(d.clientId);
+    if(!vs.some(([id])=>id===d.vehicleId))d.vehicleId=d.type==="plano"&&vs.length?vs[0][0]:"";
+    const vOpts=(d.type==="servico"?'<option value="">Sem veículo específico</option>':"")+vs.map(([id,v])=>'<option value="'+id+'"'+(id===d.vehicleId?" selected":"")+">"+esc(v.label+(v.plate?" · "+v.plate:""))+"</option>").join("");
+    let mid="";
+    if(d.type==="servico"){
+      mid='<label>Adicionar do catálogo<select id="q-cat"><option value="">Escolher serviço…</option>'+activeList("services").map(([id,s])=>'<option value="'+id+'">'+esc(s.name+" · "+brl(s.price))+"</option>").join("")+"</select></label>"+
+        d.items.map((it,i)=>'<div class="two keep"><label>Serviço<input id="q-d-'+i+'" value="'+esc(it.desc)+'" placeholder="Ex.: Polimento técnico"></label><label>Valor (R$)<input id="q-p-'+i+'" type="number" step="0.01" min="0" inputmode="decimal" value="'+esc(it.price)+'"></label></div>'+(d.items.length>1?'<button class="btn sm ghost" data-act="q-del-item" data-i="'+i+'">Remover item</button>':"")).join("")+
+        '<button class="btn sm" data-act="q-add-item">+ Item</button>'+
+        '<div class="two keep"><label>Desconto (R$)<input id="q-disc" type="number" step="0.01" min="0" inputmode="decimal" value="'+esc(d.discount)+'"></label><label>Validade (dias)<input id="q-days" type="number" min="1" inputmode="numeric" value="'+esc(d.days)+'"></label></div>';
+    }else{
+      const pl=activeList("plans"),p=S.plans[d.planId]||(d.planId=pl.length?pl[0][0]:"",S.plans[d.planId]);
+      mid='<label>Plano<select id="q-plan">'+opt(pl,d.planId)+"</select></label>"+
+        '<label>Início previsto<input id="q-from" type="date" value="'+esc(d.planFrom)+'"></label>'+
+        '<div class="note info">Mensalidade: <b>'+brl(qTotals(d).total)+"</b>"+(p&&p.visits?" · "+p.visits+" visitas por mês":"")+(vs.length?"":" · cadastre um veículo para este cliente")+". Proposta de plano não tem prazo de validade.</div>";
+    }
+    openSheet("Novo orçamento",'<div class="form">'+
+      '<label>Tipo<select id="q-type"><option value="servico"'+(d.type==="servico"?" selected":"")+'>Serviço (polimento, reparo, PPF, insulfilm…)</option><option value="plano"'+(d.type==="plano"?" selected":"")+">Plano mensal</option></select></label>"+
+      '<label>Cliente<select id="q-client">'+opt(cl,d.clientId)+"</select></label>"+
+      '<label>Veículo<select id="q-veh">'+vOpts+"</select></label>"+mid+
+      '<label>Observações<textarea id="q-notes" placeholder="Detalhes, prazo de execução, garantia…">'+esc(d.notes)+"</textarea></label>"+
+      (d.type==="servico"?'<div class="note info">Total: <b>'+brl(qTotals(d).total)+"</b></div>":"")+
+      '<button class="btn primary full" data-act="q-save">Gerar orçamento</button></div>',"quote");
+  },
+  quoteView(id){
+    const q=S.quotes[id];if(!q)return;
+    const exp=qExpired(q),v=S.vehicles[q.vehicleId],p=S.plans[q.planId];
+    let body='<div class="docbox">'+esc(qText(q))+"</div>"+
+      '<p class="small" style="margin:8px 0">Situação: <span class="chip '+(exp?"bad":q.status==="aprovado"?"paid":"open")+'">'+(exp?"vencido":Q_STATUS[q.status])+"</span></p>"+
+      '<div class="actions"><button class="btn primary" data-act="q-pdf" data-id="'+id+'">Baixar PDF</button>'+(pdfCanShare()?'<button class="btn" data-act="q-share" data-id="'+id+'">Compartilhar PDF</button>':"")+
+      '<button class="btn" data-act="copy" data-text="'+esc(qText(q))+'">Copiar texto</button>'+
+      (waLink(client(q.clientId).phone,qText(q))?'<a class="btn ok" href="'+waLink(client(q.clientId).phone,qText(q))+'" target="_blank" rel="noopener">Enviar por WhatsApp</a>':"")+"</div>"+
+      '<div class="sep" style="margin:14px 0"></div><div class="actions">';
+    if(q.status!=="aprovado")body+='<button class="btn" data-act="q-status" data-id="'+id+'" data-s="aprovado">Marcar como aprovado</button>';
+    if(q.status!=="recusado")body+='<button class="btn" data-act="q-status" data-id="'+id+'" data-s="recusado">Marcar como recusado</button>';
+    if(q.status!=="enviado")body+='<button class="btn ghost" data-act="q-status" data-id="'+id+'" data-s="enviado">Voltar para enviado</button>';
+    body+='<button class="btn ghost danger" data-act="q-status" data-id="'+id+'" data-s="cancelado">Excluir da lista</button></div>';
+    if(q.status==="aprovado"){
+      if(q.type==="servico")body+='<div class="actions" style="margin-top:8px"><button class="btn primary" data-act="new-appt-for" data-id="'+q.clientId+'">Agendar este serviço</button></div>';
+      else if(v&&p&&v.planId!==q.planId)body+='<div class="note info" style="margin-top:8px">O plano ainda não está no veículo.</div><div class="actions"><button class="btn primary" data-act="q-apply-plan" data-id="'+id+'">Ativar plano no veículo (início '+dBR(q.planFrom)+")</button></div>";
+      else if(v&&p)body+='<div class="note ok" style="margin-top:8px">Plano ativo neste veículo.</div>';
+    }
+    openSheet("Orçamento",body,"quoteView",id);
   }
 };
 
@@ -777,6 +965,34 @@ function previewAppt(){
 
 /* ---------- ações ---------- */
 const ACT={
+  "new-quote":b=>SHEETS.quote({fresh:true,clientId:b&&b.dataset?b.dataset.id:""}),
+  "open-quote":b=>SHEETS.quoteView(b.dataset.id),
+  "q-add-item":()=>{qSync();U.qd.items.push({desc:"",price:""});SHEETS.quote()},
+  "q-del-item":b=>{qSync();U.qd.items.splice(+b.dataset.i,1);SHEETS.quote()},
+  "q-pdf":b=>run(()=>quotePdf(b.dataset.id,false)),
+  "q-share":b=>run(()=>quotePdf(b.dataset.id,true)),
+  "q-status":b=>run(async()=>{await dbUpd("quotes",b.dataset.id,{status:b.dataset.s});if(b.dataset.s==="cancelado"){closeSheet();toast("Orçamento removido da lista.")}else SHEETS.quoteView(b.dataset.id);render()}),
+  "q-apply-plan":b=>run(async()=>{
+    const q=S.quotes[b.dataset.id];if(!q||!S.vehicles[q.vehicleId])throw new Error("Veículo não encontrado.");
+    await dbUpd("vehicles",q.vehicleId,{planId:q.planId,planFrom:q.planFrom,planTo:""});
+    toast("Plano ativado no veículo.");SHEETS.quoteView(b.dataset.id);render();
+  }),
+  "q-save":b=>run(async()=>{
+    qSync();const d=U.qd,t=qTotals(d);
+    if(!d.clientId)throw new Error("Escolha o cliente.");
+    const rec={clientId:d.clientId,vehicleId:d.vehicleId||"",type:d.type,notes:d.notes.trim(),status:"enviado",createdAt:todayStr(),total:t.total};
+    if(d.type==="plano"){
+      if(!d.planId||!d.vehicleId)throw new Error("Escolha o plano e o veículo.");
+      rec.planId=d.planId;rec.planFrom=d.planFrom||todayStr();
+    }else{
+      const items=d.items.map(i=>({desc:i.desc.trim(),price:Number(i.price)||0})).filter(i=>i.desc||i.price);
+      if(!items.length||items.some(i=>!i.desc||!(i.price>0)))throw new Error("Preencha descrição e valor de cada item.");
+      const days=Math.max(1,parseInt(d.days,10)||7);
+      rec.items=items;rec.discount=t.disc;rec.total=t.total;rec.validUntil=addDays(todayStr(),days);
+    }
+    const id="q_"+newId();await dbSet("quotes",id,rec);U.qd=null;toast("Orçamento criado.");SHEETS.quoteView(id);render();
+  }),
+
   "logout":()=>{SB.clear();location.reload()},
   "retry":()=>location.reload(),
   "doc-pdf":b=>run(()=>docPdf(b.dataset.id,false)),
@@ -1008,6 +1224,8 @@ document.addEventListener("change",e=>{
   else if(t.id==="techpick"){U.teamId=t.value;try{localStorage.setItem("vp_team",t.value)}catch(_){ }render()}
   else if(t.id==="imp-file")importRead(t);
   else if(t.dataset&&t.dataset.user)changeUser(t);
+  else if(["q-type","q-client","q-plan","q-veh"].includes(t.id)){qSync();if(t.id==="q-client"&&U.qd)U.qd.vehicleId="";if(t.id==="q-type"&&U.qd)U.qd.vehicleId="";SHEETS.quote()}
+  else if(t.id==="q-cat"){qSync();const s=S.services[t.value];if(s&&U.qd){const last=U.qd.items[U.qd.items.length-1];if(last&&!last.desc&&!last.price)U.qd.items.pop();U.qd.items.push({desc:s.name,price:String(s.price)});SHEETS.quote()}}
   else if(t.id==="a-client"){fillVehicles();previewAppt()}
   else if(["a-veh","a-svc","a-team","a-date","a-time","a-freq","a-count"].includes(t.id))previewAppt();
   else if(t.dataset&&t.dataset.sel){
