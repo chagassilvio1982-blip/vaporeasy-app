@@ -517,7 +517,7 @@ async function pdfPages(d){
   const logo=await pdfLogo(),st=S.settings.main||{},cl=client(d.clientId),isR=d.kind==="recibo";
   const items=(d.items||[]).map(id=>S.billing[id]).filter(Boolean).sort((a,b)=>(a.date||"").localeCompare(b.date||""));
   const isPlan=!isR&&items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence),pc=isPlan?items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):"";
-  const sameC=!isR&&!isPlan&&items.length>0&&items.every(i=>i.competence&&i.competence===items[0].competence),mname=sameC?monthLabel(items[0].competence).split(" ")[0].toUpperCase():"",ttl=isR?"RECIBO":isPlan?"RENOVAÇÃO DO PLANO":sameC?"RESUMO DE "+mname:"RESUMO DE SERVIÇOS";
+  const sameC=!isR&&!isPlan&&items.length>0&&items.every(i=>i.competence&&i.competence===items[0].competence),mname=sameC?monthLabel(items[0].competence).split(" ")[0].toUpperCase():"",mixed=!isR&&!isPlan&&items.some(i=>i.kind==="mensalidade"),ttl=isR?"RECIBO":isPlan?"RENOVAÇÃO DO PLANO":mixed?"MENSALIDADE E SERVIÇOS":sameC?"RESUMO DE "+mname:"RESUMO DE SERVIÇOS";
   const issued=(d.createdAt||"").slice(0,10);
   const pages=[];let c,y;
   const newPage=first=>{
@@ -526,7 +526,7 @@ async function pdfPages(d){
     const g=c.createLinearGradient(0,0,PDF_W,0);g.addColorStop(0,PDF_C.navy);g.addColorStop(1,PDF_C.cyan);c.fillStyle=g;c.fillRect(0,0,PDF_W,16);
     if(first){
       if(logo){const h=170,w=h*logo.width/logo.height;c.drawImage(logo,PDF_M,56,w,h)}
-      c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,ttl.length>14?44:54,true);c.fillText(ttl,PDF_W-PDF_M,112);
+      c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,ttl.length>18?38:ttl.length>14?44:54,true);c.fillText(ttl,PDF_W-PDF_M,112);
       c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText("Emitido em "+dBR(issued),PDF_W-PDF_M,156);
       const t=isR?"PAGO":isPlan?"MENSALIDADE · "+pc:"AGUARDANDO PAGAMENTO";pdfFont(c,22,true);const tw=c.measureText(t).width+44;
       pdfRR(c,PDF_W-PDF_M-tw,178,tw,44,22);c.fillStyle=isR?"#dff5e6":isPlan?"#e4f4fb":"#fff3d6";c.fill();c.lineWidth=2;c.strokeStyle=isR?"#8fd3a8":isPlan?"#8fcbe6":"#f0c36a";c.stroke();
@@ -547,11 +547,34 @@ async function pdfPages(d){
   if(sub){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText(sub,PDF_M,y);y+=34}
   y+=34;
   c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);const allM=items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
-  const lbl=allM?(isR?"MENSALIDADES PAGAS":"SEU PLANO")+" · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS");
+  const lbl=allM?(isR?"MENSALIDADES PAGAS":"SEU PLANO")+" · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):mixed&&items[0].competence?"SEUS PLANOS E SERVIÇOS · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS");
   c.fillText(lbl,PDF_M,y);y+=22;
-  if(!isR&&!isPlan&&items.length){const g={};items.forEach(i=>{g[(i.desc||"")+"|"+i.gross]=1});const one=Object.keys(g).length===1;y+=18;c.fillStyle=PDF_C.ink;pdfFont(c,27,true);c.textAlign="left";c.fillText(items.length+(items.length===1?" serviço realizado":" serviços realizados")+(sameC?" em "+monthLabel(items[0].competence).split(" ")[0]:"")+(one?" · "+brl(items[0].gross)+" cada":""),PDF_M,y);y+=26}
+  if(!isR&&!isPlan&&!mixed&&items.length){const g={};items.forEach(i=>{g[(i.desc||"")+"|"+i.gross]=1});const one=Object.keys(g).length===1;y+=18;c.fillStyle=PDF_C.ink;pdfFont(c,27,true);c.textAlign="left";c.fillText(items.length+(items.length===1?" serviço realizado":" serviços realizados")+(sameC?" em "+monthLabel(items[0].competence).split(" ")[0]:"")+(one?" · "+brl(items[0].gross)+" cada":""),PDF_M,y);y+=26}
+  const hasPlan=!isR&&items.some(i=>i.kind==="mensalidade"),LIM=PDF_H-190;let z=0;
+  if(hasPlan){
+    const vids=[...new Set(items.map(i=>i.vehicleId))];
+    if(vids.length>1){c.fillStyle=PDF_C.muted;pdfFont(c,25,false);c.textAlign="left";pdfWrap(c,"Seus planos foram organizados em uma única cobrança, para facilitar o pagamento e o acompanhamento dos cuidados com seus veículos.",PDF_W-2*PDF_M).forEach(l=>{c.fillText(l,PDF_M,y+14);y+=34});y+=12}else y+=6;
+    for(const vid of vids){
+      const v=vehicle(vid),vi=items.filter(i=>i.vehicleId===vid),L=[];let sub=0;
+      vi.filter(i=>i.kind==="mensalidade").forEach(i=>{
+        const pl=S.plans[v.planId]||{},nm=String(i.desc||"").replace(/^Mensalidade\s*/,"")||pl.name||"Premium";
+        L.push({t:"Plano Vaporeasy "+nm+" · "+(v.size==="g"?"G":"P/M"),b:true});
+        if(pl.visits)L.push({t:pl.visits+" atendimentos por mês"});
+        sub+=Number(i.gross)||0;
+      });
+      const sv={};vi.filter(i=>i.kind!=="mensalidade").forEach(i=>{const k=(i.desc||"Serviço")+"|"+i.gross;(sv[k]=sv[k]||{d:i.desc||"Serviço",g:Number(i.gross)||0,n:0,disc:0}).n++;sv[k].disc+=Number(i.discount)||0;sub+=(Number(i.gross)||0)-(Number(i.discount)||0)});
+      const svl=Object.values(sv);
+      if(svl.length){L.push({t:"Serviços avulsos",b:true});svl.forEach(x=>L.push({t:x.n>1?x.n+" × "+x.d+" · "+brl(x.g)+" cada = "+brl(x.n*x.g):x.d+" = "+brl(x.g)}))}
+      const h=62+L.length*34+58;
+      if(y+h>LIM){newPage(false)}
+      pdfRR(c,PDF_M,y,PDF_W-2*PDF_M,h,18);c.fillStyle="#f6f9fc";c.fill();c.lineWidth=2;c.strokeStyle=PDF_C.line;c.stroke();
+      c.textAlign="left";c.fillStyle=PDF_C.ink;pdfFont(c,31,true);let vt=v.label+(v.plate?" · "+v.plate:"");while(c.measureText(vt).width>PDF_W-2*PDF_M-48&&vt.length>4)vt=vt.slice(0,-2);c.fillText(vt,PDF_M+24,y+46);
+      L.forEach((l,i)=>{c.fillStyle=l.b?PDF_C.navy:PDF_C.muted;pdfFont(c,l.b?26:25,!!l.b);c.fillText(l.t,PDF_M+24,y+90+i*34)});
+      c.fillStyle=PDF_C.ink;pdfFont(c,27,true);c.textAlign="left";c.fillText("Subtotal",PDF_M+24,y+h-22);c.textAlign="right";c.fillText(brl(sub),PDF_W-PDF_M-24,y+h-22);
+      y+=h+16;
+    }
+  }else{
   tableHead();
-  const LIM=PDF_H-190;let z=0;
   for(const it of items){
     const v=vehicle(it.vehicleId),vt=v.label+(v.plate?" · "+v.plate:""),hasD=it.discount>0,h=hasD?96:64;
     if(y+h>LIM){newPage(false);tableHead();z=0}
@@ -565,9 +588,10 @@ async function pdfPages(d){
     c.strokeStyle=PDF_C.line;c.lineWidth=2;c.beginPath();c.moveTo(PDF_M,y+h);c.lineTo(PDF_W-PDF_M,y+h);c.stroke();
     y+=h;z++;
   }
-  if(y+480>LIM){newPage(false);}
+  }
+  if(y+(hasPlan?400:480)>LIM){newPage(false);}
   y+=26;
-  const tl=isR?"TOTAL PAGO":isPlan?"VALOR DO MÊS":"TOTAL A PAGAR",tv=brl(d.total);
+  const tl=isR?"TOTAL PAGO":isPlan?"TOTAL DA MENSALIDADE":mixed?"TOTAL DO MÊS":"TOTAL A PAGAR",tv=brl(d.total);
   pdfFont(c,22,false);const w1=c.measureText(tl).width;pdfFont(c,38,true);const w2=c.measureText(tv).width,bw=w1+w2+90;
   pdfRR(c,PDF_W-PDF_M-bw,y,bw,84,14);c.fillStyle=PDF_C.navy;c.fill();
   c.textAlign="left";c.fillStyle="#bcd9f0";pdfFont(c,22,false);c.fillText(tl,PDF_W-PDF_M-bw+30,y+53);
@@ -589,12 +613,18 @@ async function pdfPages(d){
     box(PDF_M,W,"Pagamento recebido",L);
   }else{
     const half=(W-gap)/2,P=[];
-    if(st.pix)P.push("Chave: "+st.pix);if(st.holder)P.push("Favorecido: "+st.holder);if(st.bank)P.push("Banco: "+st.bank);
+    if(hasPlan){
+      const B=[];if(st.pix)B.push("Chave Pix: "+st.pix);const bk=[st.bank,st.agency?"Agência "+st.agency:"",st.account?"Conta "+st.account:""].filter(Boolean).join(" · ");if(bk)B.push(bk);if(st.holder)B.push("Favorecido: "+st.holder);
+      B.push("Após o pagamento, envie o comprovante para confirmarmos o recebimento.");
+      box(PDF_M,W,"Dados para pagamento",B);
+    }else{
+    if(st.pix)P.push("Chave: "+st.pix);if(st.bank)P.push("Banco: "+st.bank);if(st.agency)P.push("Agência: "+st.agency);if(st.account)P.push("Conta: "+st.account);if(st.holder)P.push("Favorecido: "+st.holder);
     if(!P.length)P.push("Dados de pagamento não cadastrados.");
     const Q=isPlan?["Envie o comprovante por mensagem.","Confirmamos a renovação e enviamos o recibo."]:["Envie o comprovante por mensagem.","Emitiremos o recibo com a confirmação do valor recebido."];
     const hh=Math.max(box(0,half,"",P,0,true),box(0,half,"",Q,0,true));
     box(PDF_M,half,"Pix",P,hh);
     box(PDF_M+half+gap,half,isPlan?"Confirmação":"Após o pagamento",Q,hh);
+    }
   }
   pages.forEach((cv,i)=>{
     const g=cv.getContext("2d");g.strokeStyle=PDF_C.line;g.lineWidth=2;g.beginPath();g.moveTo(PDF_M,PDF_H-150);g.lineTo(PDF_W-PDF_M,PDF_H-150);g.stroke();
@@ -791,7 +821,7 @@ function vAjustes(){
     '<div class="card"><div class="row sb"><h3 style="margin:0">Equipe</h3><button class="btn sm" data-act="edit-team" data-id="">+ Pessoa</button></div>'+
       (tm.length?tm.map(([id,t])=>row("edit-team",id,t.name,"Aparece na agenda e no modo técnico")).join(""):'<div class="empty">Nenhum integrante cadastrado.</div>')+"</div>"+
     '<div class="card"><h3>Dados para cobrança</h3><p class="muted small" style="margin-top:0">Aparecem no texto da cobrança enviada ao cliente.</p><div class="form">'+
-      '<label>Chave Pix<input id="s-pix" value="'+esc(st.pix||"")+'"></label><label>Favorecido<input id="s-holder" value="'+esc(st.holder||"")+'"></label><label>Banco, agência e conta (opcional)<input id="s-bank" value="'+esc(st.bank||"")+'"></label><label>CNPJ<input id="s-cnpj" inputmode="numeric" value="'+esc(st.cnpj||"")+'"></label><label>E-mail da empresa<input id="s-email" type="email" value="'+esc(st.email||"")+'"></label>'+
+      '<label>Chave Pix<input id="s-pix" value="'+esc(st.pix||"")+'"></label><label>Favorecido<input id="s-holder" value="'+esc(st.holder||"")+'"></label><label>Banco (opcional)<input id="s-bank" value="'+esc(st.bank||"")+'"></label><div class="two keep"><label>Agência<input id="s-agency" inputmode="numeric" value="'+esc(st.agency||"")+'"></label><label>Conta<input id="s-account" value="'+esc(st.account||"")+'"></label></div><label>CNPJ<input id="s-cnpj" inputmode="numeric" value="'+esc(st.cnpj||"")+'"></label><label>E-mail da empresa<input id="s-email" type="email" value="'+esc(st.email||"")+'"></label>'+
       '<button class="btn primary" data-act="save-settings">Salvar dados</button></div></div>'+
     ''+
     (U.admin?'<div class="card"><h3>Backup dos dados</h3><p class="muted small" style="margin-top:0">Baixe uma cópia de tudo (clientes, carros, agenda, cobranças, recibos). Faça isso toda semana e guarde o arquivo fora do app.</p><div class="actions"><button class="btn" data-act="backup-dl">Baixar backup</button><button class="btn" data-act="backup-copy">Copiar backup</button></div><textarea id="bk-box" readonly style="display:none;width:100%;height:90px;margin-top:8px;font:12px monospace"></textarea></div>':"")+
@@ -1209,14 +1239,14 @@ const ACT={
     U.imp=null;toast("Importados: "+nc+" clientes e "+nv+" veículos.");render();
   }),
   "archive":b=>run(async()=>{await dbUpd(b.dataset.col,b.dataset.id,{active:false});closeSheet();toast("Arquivado. O histórico continua preservado.");render()}),
-  "save-settings":()=>run(async()=>{await dbSet("settings","main",{pix:$("#s-pix").value.trim(),holder:$("#s-holder").value.trim(),bank:$("#s-bank").value.trim(),cnpj:$("#s-cnpj").value.trim(),email:$("#s-email").value.trim()});toast("Dados salvos.")})
+  "save-settings":()=>run(async()=>{await dbSet("settings","main",{pix:$("#s-pix").value.trim(),holder:$("#s-holder").value.trim(),bank:$("#s-bank").value.trim(),agency:$("#s-agency").value.trim(),account:$("#s-account").value.trim(),cnpj:$("#s-cnpj").value.trim(),email:$("#s-email").value.trim()});toast("Dados salvos.")})
 };
 
 function buildDoc(mode,c,items,total){
   const st=S.settings.main||{},L=[];
   const isPlan=mode==="cobranca"&&items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
   const sameC=mode==="cobranca"&&!isPlan&&items.length>0&&items.every(i=>i.competence&&i.competence===items[0].competence);
-  L.push(mode==="cobranca"?(isPlan?"RENOVAÇÃO DO PLANO":sameC?"RESUMO DE "+monthLabel(items[0].competence).split(" ")[0].toUpperCase():"RESUMO DE SERVIÇOS")+" — Vaporeasy · estética automotiva em domicílio":"RECIBO — Vaporeasy · estética automotiva em domicílio");
+  L.push(mode==="cobranca"?(isPlan?"RENOVAÇÃO DO PLANO":items.some(i=>i.kind==="mensalidade")?"MENSALIDADE E SERVIÇOS":sameC?"RESUMO DE "+monthLabel(items[0].competence).split(" ")[0].toUpperCase():"RESUMO DE SERVIÇOS")+" — Vaporeasy · estética automotiva em domicílio":"RECIBO — Vaporeasy · estética automotiva em domicílio");
   L.push("Cliente: "+c.name);
   L.push("");
   items.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")).forEach(i=>{
