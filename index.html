@@ -827,6 +827,7 @@ const SHEETS={
       '<label>Nome<input id="c-name" value="'+esc(c.name||"")+'"></label>'+
       '<div class="two"><label>Telefone<input id="c-phone" inputmode="tel" value="'+esc(c.phone||"")+'"></label><label>Condomínio<input id="c-condo" value="'+esc(c.condo||"")+'"></label></div>'+
       '<div class="two"><label>Bloco / apto<input id="c-apt" value="'+esc(c.apt||"")+'"></label><label>Vaga<input id="c-spot" value="'+esc(c.spot||"")+'"></label></div>'+
+      '<label>Valor da estética por visita (R$) — deixe vazio para usar o preço padrão<input id="c-vprice" type="number" step="0.01" min="0" inputmode="decimal" value="'+esc(c.visitPrice||"")+'"></label>'+
       '<label>Observações<textarea id="c-notes">'+esc(c.notes||"")+'</textarea></label>'+
       '<button class="btn primary full" data-act="save-client" data-id="'+(id||"")+'">Salvar cliente</button></div>'+
       (id?'<div class="sep" style="margin:16px 0"></div><div class="row sb"><h3>Veículos</h3><button class="btn sm" data-act="edit-vehicle" data-cid="'+id+'" data-id="">+ Veículo</button></div>'+
@@ -1046,7 +1047,7 @@ const ACT={
   "save-client":b=>run(async()=>{
     const name=$("#c-name").value.trim();if(!name)throw new Error("Informe o nome do cliente.");
     const id=b.dataset.id||newId(),old=S.clients[id]||{};
-    await dbSet("clients",id,Object.assign({},old,{name,phone:$("#c-phone").value.trim(),condo:$("#c-condo").value.trim(),apt:$("#c-apt").value.trim(),spot:$("#c-spot").value.trim(),notes:$("#c-notes").value.trim()}));
+    await dbSet("clients",id,Object.assign({},old,{name,phone:$("#c-phone").value.trim(),condo:$("#c-condo").value.trim(),apt:$("#c-apt").value.trim(),spot:$("#c-spot").value.trim(),notes:$("#c-notes").value.trim(),visitPrice:$("#c-vprice").value?Number($("#c-vprice").value):""}));
     toast("Cliente salvo.");SHEETS.client(id);render();
   }),
   "save-vehicle":b=>run(async()=>{
@@ -1071,7 +1072,7 @@ const ACT={
       const d=decideCharge(date,v,plan,incl[key]||0);
       const base={apptId:id,clientId:a.clientId,vehicleId:a.vehicleId,serviceId:a.serviceId,competence:month,date,desc:svc.name,createdAt:nowLocal()};
       if(d.kind==="included"){incl[key]=(incl[key]||0)+1;await dbSet("billing",id,Object.assign(base,{kind:"plano_incluso",status:"included",gross:0,discount:0,amount:0,desc:svc.name+" (plano "+plan.name+")"}))}
-      else await dbSet("billing",id,Object.assign(base,{kind:"avulso",status:"open",gross:Number(svc.price)||0,discount:0,amount:Number(svc.price)||0}));
+      else{const cvp=Number((S.clients[a.clientId]||{}).visitPrice)||0,pr=(cvp>0&&/^Est[ée]tica/i.test(svc.name))?cvp:(Number(svc.price)||0);await dbSet("billing",id,Object.assign(base,{kind:"avulso",status:"open",gross:pr,discount:0,amount:pr}))}
       n++;
     }
     toast(n+" lançamento"+(n===1?"":"s")+" criado"+(n===1?"":"s")+".");render();
