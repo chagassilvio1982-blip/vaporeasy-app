@@ -120,6 +120,7 @@ table.t td:last-child{text-align:right;font-variant-numeric:tabular-nums;font-we
 details>summary{cursor:pointer;font-weight:700;min-height:36px;display:flex;align-items:center}
 @media (prefers-reduced-motion:no-preference){.sheet{animation:up .18s ease-out}@keyframes up{from{transform:translateY(24px);opacity:.4}to{transform:none;opacity:1}}}
 [hidden]{display:none!important}
+.cal{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.calhead{display:flex;justify-content:space-between;align-items:center;gap:8px}.calhead b{font:600 15px var(--f-display)}.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}.calgrid .dow{font-size:11px;font-weight:700;color:var(--muted);text-align:center;padding:2px 0}.cd{min-height:48px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;font:600 14px var(--f-body);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:2px;cursor:pointer}.cd small{font-size:11px;font-weight:700;border-radius:99px;padding:0 6px;background:var(--accent-soft);color:var(--accent);line-height:16px}.cd.today{border-color:var(--sky);box-shadow:inset 0 0 0 1px var(--sky)}.cd.sel{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}.cd.sel small{background:#fff;color:var(--accent)}.cd.alldone small{background:var(--ok-soft);color:var(--ok)}.cd.sel.alldone small{background:#fff;color:var(--ok)}
 </style>
 </head>
 <body>
@@ -360,12 +361,27 @@ function render(){
 }
 
 /* ---------- agenda ---------- */
+function calHtml(){
+  if(U.calOpen===undefined)U.calOpen=true;
+  if(U.calLast!==U.day){U.calM=U.day.slice(0,7);U.calLast=U.day}
+  const tg=U.calOpen?'<button class="btn sm ghost" data-act="cal-toggle">Ocultar calendário</button>':'<button class="btn sm" data-act="cal-toggle">Mostrar calendário</button>';
+  if(!U.calOpen)return '<div class="cal"><div class="calhead"><span class="muted small">Calendário</span>'+tg+"</div></div>";
+  const m=U.calM,y=+m.slice(0,4),mo=+m.slice(5),first=new Date(Date.UTC(y,mo-1,1)).getUTCDay(),dim=new Date(Date.UTC(y,mo,0)).getUTCDate(),cnt={};
+  Object.values(S.appts).forEach(a=>{if(a.start.slice(0,7)!==m||a.status==="cancelled"||(U.tech&&a.teamId!==U.teamId))return;const d=a.start.slice(0,10),o=cnt[d]||(cnt[d]={n:0,done:0});o.n++;if(a.status==="done")o.done++});
+  let g="";["D","S","T","Q","Q","S","S"].forEach(x=>{g+='<div class="dow">'+x+"</div>"});
+  for(let i=0;i<first;i++)g+="<div></div>";
+  for(let d=1;d<=dim;d++){
+    const ds=m+"-"+pad2(d),o=cnt[ds];
+    g+='<button class="cd'+(ds===U.day?" sel":"")+(ds===todayStr()?" today":"")+(o&&o.n===o.done?" alldone":"")+'" data-act="cal-day" data-d="'+ds+'" aria-label="'+d+(o?", "+o.n+" atendimento"+(o.n===1?"":"s"):"")+'"><span>'+d+"</span>"+(o?"<small>"+o.n+"</small>":"")+"</button>";
+  }
+  return '<div class="cal"><div class="calhead"><button class="btn ghost sm" data-act="cal-nav" data-n="-1" aria-label="Mês anterior">‹</button><b>'+esc(cap(monthLabel(m)))+'</b><button class="btn ghost sm" data-act="cal-nav" data-n="1" aria-label="Próximo mês">›</button></div><div class="calgrid">'+g+'</div><div class="row sb" style="margin-top:8px"><span class="muted small">O número é a quantidade de atendimentos no dia.</span>'+tg+"</div></div>";
+}
 function dayBar(){
   const lbl=new Date(utc(U.day)).toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long",timeZone:"UTC"});
   return '<div class="card"><div class="daylabel">'+esc(cap(lbl))+(U.day===todayStr()?' <span class="chip open">hoje</span>':"")+'</div>'+
   '<div class="daybar" style="margin-top:10px"><button class="btn ghost" data-act="day" data-n="-1" aria-label="Dia anterior">‹</button>'+
   '<input type="date" id="dayin" value="'+U.day+'" aria-label="Escolher data"><button class="btn ghost" data-act="day" data-n="1" aria-label="Próximo dia">›</button>'+
-  '<button class="btn sm" data-act="day-today">Hoje</button></div></div>';
+  '<button class="btn sm" data-act="day-today">Hoje</button></div>'+calHtml()+'</div>';
 }
 function apptCard(id,a){
   const c=client(a.clientId),v=vehicle(a.vehicleId),s=S.services[a.serviceId]||{name:"Serviço"},t=S.team[a.teamId];
@@ -392,7 +408,7 @@ function dayAppts(){
 function vAgenda(){
   const list=dayAppts(),act=list.filter(([,a])=>a.status!=="cancelled"),done=act.filter(([,a])=>a.status==="done").length;
   return dayBar()+
-    '<div class="row sb"><span class="muted small">'+act.length+" atendimento"+(act.length===1?"":"s")+" · "+done+" finalizado"+(done===1?"":"s")+'</span><button class="btn primary" data-act="new-appt">+ Agendar</button></div>'+
+    '<div class="row sb"><span class="muted small">'+act.length+" atendimento"+(act.length===1?"":"s")+" · "+done+" finalizado"+(done===1?"":"s")+'</span><button class="btn primary" data-act="new-appt">+ Agendar neste dia</button></div>'+
     (list.length?list.map(([id,a])=>apptCard(id,a)).join(""):'<div class="card empty">Nenhum atendimento neste dia.</div>');
 }
 function vTech(){
@@ -969,6 +985,9 @@ function previewAppt(){
 
 /* ---------- ações ---------- */
 const ACT={
+  "cal-day":b=>{U.day=b.dataset.d;render()},
+  "cal-nav":b=>{U.calM=isoDay(Date.UTC(+U.calM.slice(0,4),+U.calM.slice(5)-1+Number(b.dataset.n),1)).slice(0,7);render()},
+  "cal-toggle":()=>{U.calOpen=!U.calOpen;render()},
   "new-quote":b=>SHEETS.quote({fresh:true,clientId:b&&b.dataset?b.dataset.id:""}),
   "open-quote":b=>SHEETS.quoteView(b.dataset.id),
   "q-add-item":()=>{qSync();U.qd.items.push({desc:"",price:""});SHEETS.quote()},
