@@ -547,7 +547,7 @@ async function pdfPages(d){
   if(sub){c.fillStyle=PDF_C.muted;pdfFont(c,26,false);c.fillText(sub,PDF_M,y);y+=34}
   y+=34;
   c.fillStyle=PDF_C.cyan;pdfFont(c,22,true);const allM=items.length>0&&items.every(i=>i.kind==="mensalidade"&&i.competence);
-  const lbl=allM?(isR?"MENSALIDADES PAGAS":"SEU PLANO")+" · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):mixed&&items[0].competence?"SEUS PLANOS E SERVIÇOS · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS");
+  const lbl=allM?(isR?"MENSALIDADES PAGAS":"SEU PLANO")+" · "+items[0].competence.slice(5)+"/"+items[0].competence.slice(0,4):mixed&&items[0].competence?"SEUS PLANOS E SERVIÇOS · "+(items.find(i=>i.kind==="mensalidade")||items[0]).competence.slice(5)+"/"+(items.find(i=>i.kind==="mensalidade")||items[0]).competence.slice(0,4):(isR?"SERVIÇOS PAGOS":"SERVIÇOS REALIZADOS");
   c.fillText(lbl,PDF_M,y);y+=22;
   if(!isR&&!isPlan&&!mixed&&items.length){const g={};items.forEach(i=>{g[(i.desc||"")+"|"+i.gross]=1});const one=Object.keys(g).length===1;y+=18;c.fillStyle=PDF_C.ink;pdfFont(c,27,true);c.textAlign="left";c.fillText(items.length+(items.length===1?" serviço realizado":" serviços realizados")+(sameC?" em "+monthLabel(items[0].competence).split(" ")[0]:"")+(one?" · "+brl(items[0].gross)+" cada":""),PDF_M,y);y+=26}
   const hasPlan=!isR&&items.some(i=>i.kind==="mensalidade"),LIM=PDF_H-190;let z=0;
