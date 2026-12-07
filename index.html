@@ -955,9 +955,8 @@ const SHEETS={
     const vOpts=(d.type==="servico"?'<option value="">Sem veículo específico</option>':"")+vs.map(([id,v])=>'<option value="'+id+'"'+(id===d.vehicleId?" selected":"")+">"+esc(v.label+(v.plate?" · "+v.plate:""))+"</option>").join("");
     let mid="";
     if(d.type==="servico"){
-      mid='<label>Adicionar do catálogo<select id="q-cat"><option value="">Escolher serviço…</option>'+activeList("services").map(([id,s])=>'<option value="'+id+'">'+esc(s.name+" · "+brl(s.price))+"</option>").join("")+"</select></label>"+
-        d.items.map((it,i)=>'<div class="two keep"><label>Serviço<input id="q-d-'+i+'" value="'+esc(it.desc)+'" placeholder="Ex.: Polimento técnico"></label><label>Valor (R$)<input id="q-p-'+i+'" type="number" step="0.01" min="0" inputmode="decimal" value="'+esc(it.price)+'"></label></div>'+(d.items.length>1?'<button class="btn sm ghost" data-act="q-del-item" data-i="'+i+'">Remover item</button>':"")).join("")+
-        '<button class="btn sm" data-act="q-add-item">+ Item</button>'+
+      mid='<div class="note info" style="margin:0">Toque nos serviços para <b>adicionar ao orçamento</b>. Pode tocar em quantos quiser.</div><div class="actions">'+activeList("services").map(([id,s])=>'<button class="btn sm" data-act="q-cat-add" data-id="'+id+'">+ '+esc(s.name)+" · "+brl(s.price)+"</button>").join("")+'<button class="btn sm ghost" data-act="q-add-item">+ Outro (digitar)</button></div>'+
+        d.items.map((it,i)=>'<div class="two keep"><label>Serviço<input id="q-d-'+i+'" value="'+esc(it.desc)+'" placeholder="Ex.: Polimento técnico"></label><label>Valor (R$)<input id="q-p-'+i+'" type="number" step="0.01" min="0" inputmode="decimal" value="'+esc(it.price)+'"></label></div>'+(d.items.length>1?'<button class="btn sm ghost danger" data-act="q-del-item" data-i="'+i+'">Remover este item</button>':"")).join("")+
         '<div class="two keep"><label>Desconto (R$)<input id="q-disc" type="number" step="0.01" min="0" inputmode="decimal" value="'+esc(d.discount)+'"></label><label>Validade (dias)<input id="q-days" type="number" min="1" inputmode="numeric" value="'+esc(d.days)+'"></label></div>';
     }else{
       const pl=activeList("plans"),p=S.plans[d.planId]||(d.planId=pl.length?pl[0][0]:"",S.plans[d.planId]);
@@ -1021,6 +1020,7 @@ const ACT={
   "new-quote":b=>SHEETS.quote({fresh:true,clientId:b&&b.dataset?b.dataset.id:""}),
   "open-quote":b=>SHEETS.quoteView(b.dataset.id),
   "q-add-item":()=>{qSync();U.qd.items.push({desc:"",price:""});SHEETS.quote()},
+  "q-cat-add":b=>{qSync();const sv=S.services[b.dataset.id];if(sv&&U.qd){const last=U.qd.items[U.qd.items.length-1];if(last&&!last.desc&&!last.price)U.qd.items.pop();U.qd.items.push({desc:sv.name,price:String(sv.price)});SHEETS.quote()}},
   "q-del-item":b=>{qSync();U.qd.items.splice(+b.dataset.i,1);SHEETS.quote()},
   "q-pdf":b=>run(()=>quotePdf(b.dataset.id,false)),
   "q-share":b=>run(()=>quotePdf(b.dataset.id,true)),
