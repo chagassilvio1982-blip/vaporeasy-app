@@ -860,6 +860,7 @@ const SHEETS={
       '<label>Cliente<select id="a-client">'+opt(cl,cid)+'</select></label>'+
       '<label>Veículo<select id="a-veh"></select></label>'+
       '<div class="two"><label>Serviço<select id="a-svc">'+opt(activeList("services"),"")+'</select></label><label>Equipe<select id="a-team"><option value="">Sem equipe</option>'+opt(activeList("team"),"")+'</select></label></div>'+
+      '<div id="a-extra"></div><button type="button" class="btn sm" data-act="a-add-svc">+ Adicionar outro serviço</button>'+
       '<div class="two keep"><label>Data<input type="date" id="a-date" value="'+U.day+'"></label><label>Hora<input type="time" id="a-time" value="08:00"></label></div>'+
       '<div class="two keep"><label>Repetir<select id="a-freq"><option value="none">Não repetir</option><option value="weekly">Toda semana</option><option value="biweekly">A cada 15 dias</option><option value="monthly">Todo mês (mesmo dia da semana)</option></select></label><label>Quantas vezes<input type="number" id="a-count" min="1" max="52" value="4"></label></div>'+
       '<label>Observação<textarea id="a-notes" placeholder="Portaria, vaga, cuidado especial…"></textarea></label>'+
@@ -1000,8 +1001,11 @@ function fillVehicles(){
 }
 function candidate(){
   const date=$("#a-date").value,time=$("#a-time").value,svc=S.services[$("#a-svc").value]||{};
-  return {date,time,vehicleId:$("#a-veh").value,teamId:$("#a-team").value,minutes:Number(svc.minutes)||60};
+  const mins=apptSvcIds().map(id=>Number((S.services[id]||{}).minutes)||60).reduce((x,y)=>x+y,0);
+  return {date,time,vehicleId:$("#a-veh").value,teamId:$("#a-team").value,minutes:mins||Number(svc.minutes)||60};
 }
+function apptSvcIds(){return [$("#a-svc").value].concat([...document.querySelectorAll(".a-xsvc")].map(e=>e.value)).filter(Boolean)}
+function addMin(hhmm,n){const t=(+hhmm.slice(0,2))*60+(+hhmm.slice(3,5))+n;return String(Math.floor(t/60)%24).padStart(2,"0")+":"+String(t%60).padStart(2,"0")}
 function previewAppt(){
   const el=$("#a-prev");if(!el)return;
   const c=candidate();if(!c.date||!c.time||!c.vehicleId){el.innerHTML="";return}
@@ -1077,18 +1081,23 @@ const ACT={
     if(b.dataset.armed!=="1"){b.dataset.armed="1";b.textContent="Toque de novo para cancelar";setTimeout(()=>{b.dataset.armed="";b.textContent="Cancelar"},3000);return}
     run(async()=>{await dbUpd("appts",b.dataset.id,{status:"cancelled",cancelledAt:nowLocal()});toast("Atendimento cancelado.");render()});
   },
+  "a-add-svc":()=>{const w=$("#a-extra");if(!w)return;const d=document.createElement("div");d.className="two keep";d.innerHTML='<label>Outro serviço<select class="a-xsvc">'+opt(activeList("services"),"")+'</select></label><button type="button" class="btn sm ghost danger" data-act="a-del-svc" style="align-self:end">Remover</button>';w.appendChild(d);previewAppt()},
+  "a-del-svc":b=>{const d=b.closest(".two");if(d)d.remove();previewAppt()},
   "save-appt":b=>run(async()=>{
-    const c=candidate(),cid=$("#a-client").value,svcId=$("#a-svc").value;
-    if(!cid||!c.vehicleId||!svcId)throw new Error("Escolha cliente, veículo e serviço.");
+    const c=candidate(),cid=$("#a-client").value,svcIds=apptSvcIds();
+    if(!cid||!c.vehicleId||!svcIds.length)throw new Error("Escolha cliente, veículo e serviço.");
     if(!c.date||!c.time)throw new Error("Informe data e hora.");
     const dates=seriesDates(c.date,$("#a-freq").value,Number($("#a-count").value));
     const seriesId=dates.length>1?newId():"";
     let made=0,skipped=0;b.disabled=true;
     for(const d of dates){
-      const start=d+"T"+c.time;
-      if(findConflict({start,minutes:c.minutes,teamId:c.teamId,vehicleId:c.vehicleId},S.appts)){skipped++;continue}
-      await dbSet("appts",newId(),{clientId:cid,vehicleId:c.vehicleId,serviceId:svcId,teamId:c.teamId,start,minutes:c.minutes,status:"scheduled",seriesId,notes:$("#a-notes").value.trim(),createdAt:nowLocal()});
-      made++;
+      let off=0;
+      for(const svcId of svcIds){
+        const m=Number((S.services[svcId]||{}).minutes)||60,start=d+"T"+addMin(c.time,off);off+=m;
+        if(findConflict({start,minutes:m,teamId:c.teamId,vehicleId:c.vehicleId},S.appts)){skipped++;continue}
+        await dbSet("appts",newId(),{clientId:cid,vehicleId:c.vehicleId,serviceId:svcId,teamId:c.teamId,start,minutes:m,status:"scheduled",seriesId,notes:$("#a-notes").value.trim(),createdAt:nowLocal()});
+        made++;
+      }
     }
     closeSheet();U.day=dates[0];render();
     toast(made+" agendado"+(made===1?"":"s")+(skipped?" · "+skipped+" com conflito, não criado"+(skipped===1?"":"s"):""),skipped>0&&made===0);
@@ -1284,7 +1293,7 @@ document.addEventListener("change",e=>{
   else if(["q-type","q-client","q-plan","q-veh"].includes(t.id)){qSync();if(t.id==="q-client"&&U.qd)U.qd.vehicleId="";if(t.id==="q-type"&&U.qd)U.qd.vehicleId="";SHEETS.quote()}
   else if(t.id==="q-cat"){qSync();const s=S.services[t.value];if(s&&U.qd){const last=U.qd.items[U.qd.items.length-1];if(last&&!last.desc&&!last.price)U.qd.items.pop();U.qd.items.push({desc:s.name,price:String(s.price)});SHEETS.quote()}}
   else if(t.id==="a-client"){fillVehicles();previewAppt()}
-  else if(["a-veh","a-svc","a-team","a-date","a-time","a-freq","a-count"].includes(t.id))previewAppt();
+  else if(["a-veh","a-svc","a-team","a-date","a-time","a-freq","a-count"].includes(t.id)||t.classList.contains("a-xsvc"))previewAppt();
   else if(t.dataset&&t.dataset.sel){
     if(t.checked)U.sel.add(t.dataset.sel);else U.sel.delete(t.dataset.sel);
     let tot=0;U.sel.forEach(id=>{if(S.billing[id])tot+=cents(S.billing[id].amount)});
