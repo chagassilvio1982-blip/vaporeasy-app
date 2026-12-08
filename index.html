@@ -452,16 +452,24 @@ function pendingMensal(month){
 function vFin(){
   const m=U.month,sm=summarize(billingRows(),Object.values(S.expenses),m);
   const pl=pendingLaunch(),pm=pendingMensal(m);
-  const byClient={};
+  const byClient={},older={};
   for(const r of billingRows()){
-    if(r.status!=="open"&&!(r.status==="paid"&&r.competence===m))continue;
-    if(r.status==="open"||r.competence===m){(byClient[r.clientId]=byClient[r.clientId]||{open:0,paid:0,n:0});byClient[r.clientId][r.status==="open"?"open":"paid"]+=Number(r.amount)||0;byClient[r.clientId].n++}
+    if(r.kind!=="avulso"&&r.kind!=="mensalidade")continue;
+    if(r.status!=="open"&&r.status!=="paid")continue;
+    if(r.competence===m){const x=byClient[r.clientId]=byClient[r.clientId]||{open:0,paid:0,n:0};x[r.status]+=Number(r.amount)||0;x.n++}
+    else if(r.status==="open"&&r.competence<m){const x=older[r.clientId]=older[r.clientId]||{open:0,n:0,ms:{}};x.open+=Number(r.amount)||0;x.n++;x.ms[r.competence]=1}
   }
-  const cl=Object.entries(byClient).sort((a,b)=>client(a[0]).name.localeCompare(client(b[0]).name,"pt-BR"));
+  const byName=(a,b)=>client(a[0]).name.localeCompare(client(b[0]).name,"pt-BR");
+  const cl=Object.entries(byClient).sort(byName),ol=Object.entries(older).sort(byName);
+  const amtHtml=x=>(x.open>0?brl(x.open)+' <span class="chip open">aberto</span>':"")+(x.open>0&&x.paid>0?"<br>":"")+(x.paid>0?'<span class="muted small">'+brl(x.paid)+'</span> <span class="chip paid">pago</span>':"")+(!(x.open>0)&&!(x.paid>0)?brl(0):"");
   const exp=Object.entries(S.expenses).filter(([,e])=>e.date&&e.date.slice(0,7)===m).sort((a,b)=>b[1].date.localeCompare(a[1].date));
   let h='<div class="card row sb"><button class="btn sm" data-act="month" data-n="-1" aria-label="Mês anterior">‹</button><strong>'+esc(cap(monthLabel(m)))+'</strong><button class="btn sm" data-act="month" data-n="1" aria-label="Próximo mês">›</button></div>';
-  if(pl.length||pm.length){
-    h+='<div class="card"><h3>Para lançar</h3><div class="actions" style="margin-top:0">'+
+  {
+    const nPlan=Object.values(S.vehicles).filter(v=>v.active!==false&&planActiveInMonth(v,S.plans[v.planId],m)).length;
+    h+='<div class="card"><h3>Para lançar</h3>'+
+      '<p class="small" style="margin:0 0 8px">'+(pl.length?"⚠️ "+pl.length+" serviço"+(pl.length===1?"":"s")+" finalizado"+(pl.length===1?"":"s")+" ainda sem lançamento.":"✓ Todos os serviços finalizados já foram lançados.")+"<br>"+
+      (nPlan?(pm.length?"⚠️ "+pm.length+" de "+nPlan+" mensalidade"+(nPlan===1?"":"s")+" de "+esc(monthLabel(m).split(" ")[0])+" ainda não gerada"+(pm.length===1?"":"s")+".":"✓ Mensalidades de "+esc(monthLabel(m).split(" ")[0])+" já geradas ("+nPlan+")."):"Nenhum veículo com plano ativo neste mês.")+"</p>"+
+      '<div class="actions" style="margin-top:0">'+
       (pl.length?'<button class="btn primary" data-act="launch">Lançar '+pl.length+" serviço"+(pl.length===1?"":"s")+" finalizado"+(pl.length===1?"":"s")+"</button>":"")+
       (pm.length?'<button class="btn primary" data-act="gen-mensal">Gerar '+pm.length+" mensalidade"+(pm.length===1?"":"s")+" do mês</button>":"")+
       '</div><p class="muted small" style="margin:8px 0 0">Plano ativo no veículo e visitas restantes: sem custo extra. Fora disso: avulso pelo valor do serviço. Nada é cobrado sem você tocar aqui.</p></div>';
@@ -472,7 +480,8 @@ function vFin(){
     '<div class="kpi" style="grid-column:1/-1"><span>Saldo de caixa (caixa − despesas)</span><b>'+brl(sm.saldo)+"</b></div></div>";
   h+='<div class="card"><h3>Como os números fecham</h3><table class="t"><tr><td>Faturado = serviços avulsos + mensalidades do mês</td><td>'+brl(sm.faturado)+"</td></tr><tr><td>(−) já recebido desses itens</td><td>"+brl(sm.recebidoDoMes)+"</td></tr><tr><td><b>(=) a receber</b></td><td>"+brl(sm.aberto)+"</td></tr></table>"+
     '<p class="muted small" style="margin:10px 0 0">Caixa mostra o que entrou neste mês'+(sm.recebidoDeOutros>0?", incluindo "+brl(sm.recebidoDeOutros)+" de meses anteriores":"")+(sm.pagoEmOutroMes>0?"; "+brl(sm.pagoEmOutroMes)+" dos itens deste mês foram pagos em outro mês":"")+". Serviços dentro do plano ("+sm.incluidos+") não geram cobrança extra.</p></div>";
-  h+='<div class="card"><h3>Cobranças por cliente</h3>'+(cl.length?cl.map(([cid,x])=>'<button class="list-item" data-act="open-billing" data-id="'+cid+'"><span><span class="t">'+esc(client(cid).name)+'</span><br><span class="muted small">'+x.n+(x.n===1?" item":" itens")+"</span></span><span style=\"text-align:right\"><span class=\"amt\">"+(x.open>0?brl(x.open)+' <span class="chip open">aberto</span>':brl(x.paid)+' <span class="chip paid">pago</span>')+"</span></span></button>").join(""):'<div class="empty">Nada para cobrar neste mês.</div>')+"</div>";
+  h+='<div class="card"><h3>Cobranças por cliente</h3>'+(cl.length?cl.map(([cid,x])=>'<button class="list-item" data-act="open-billing" data-id="'+cid+'"><span><span class="t">'+esc(client(cid).name)+'</span><br><span class="muted small">'+x.n+(x.n===1?" item":" itens")+"</span></span><span style=\"text-align:right\"><span class=\"amt\">"+amtHtml(x)+"</span></span></button>").join(""):'<div class="empty">Nada lançado neste mês.</div>')+"</div>";
+  if(ol.length)h+='<div class="card"><h3>Em aberto de meses anteriores</h3><p class="muted small" style="margin:0 0 6px">Não entram nos números deste mês.</p>'+ol.map(([cid,x])=>'<button class="list-item" data-act="open-billing" data-id="'+cid+'"><span><span class="t">'+esc(client(cid).name)+'</span><br><span class="muted small">'+x.n+(x.n===1?" item":" itens")+" · "+Object.keys(x.ms).sort().map(k=>k.slice(5)+"/"+k.slice(0,4)).join(", ")+'</span></span><span class="amt">'+brl(x.open)+' <span class="chip open">aberto</span></span></button>').join("")+"</div>";
   h+=qCardHtml();
   h+='<div class="card"><div class="row sb"><h3 style="margin:0">Despesas</h3><button class="btn sm" data-act="new-expense">+ Despesa</button></div>'+
     (exp.length?exp.map(([id,e])=>'<div class="check"><div class="grow"><div style="font-weight:600'+(e.status==="void"?";text-decoration:line-through":"")+'">'+esc(e.desc)+'</div><div class="muted small">'+dBR(e.date)+" · "+esc(e.category||"Outros")+'</div></div><div class="amt">'+brl(e.amount)+"</div>"+(e.status==="void"?'<span class="chip">anulada</span>':'<button class="btn sm ghost" data-act="void-expense" data-id="'+id+'">Anular</button>')+"</div>").join(""):'<div class="empty">Sem despesas neste mês.</div>')+"</div>";
