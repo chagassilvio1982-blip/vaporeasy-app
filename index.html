@@ -83,6 +83,7 @@ textarea{min-height:70px;resize:vertical}
 .chip.done,.chip.paid,.chip.included{background:var(--ok-soft);color:var(--ok);border-color:transparent}
 .chip.open{background:var(--accent-soft);color:var(--accent);border-color:transparent}
 .chip.bad{background:var(--bad-soft);color:var(--bad);border-color:transparent}
+button.chip.doclink{cursor:pointer;font-family:inherit;text-decoration:underline;text-underline-offset:2px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
@@ -910,25 +911,26 @@ const SHEETS={
     const items=rows.map(r=>{
       const sel=U.sel.has(r.id),can=r.status==="open"||r.status==="paid";
       const v=vehicle(r.vehicleId);
-      const docs=(r.chargeDocId?'<span class="chip">cobrança emitida</span> ':"")+(r.receiptDocId?'<span class="chip paid">recibo emitido</span>':"");
+      const docChip=(id,cls,lbl)=>S.docs[id]?'<button type="button" class="chip doclink'+cls+'" data-act="view-doc" data-id="'+id+'" title="Ver e reenviar">'+lbl+' ›</button> ':'<span class="chip'+cls+'">'+lbl+'</span> ';
+      const docs=(r.chargeDocId?docChip(r.chargeDocId,"","cobrança emitida"):"")+(r.receiptDocId?docChip(r.receiptDocId," paid","recibo emitido"):"");
       return '<div class="check">'+(can?'<input type="checkbox" data-sel="'+r.id+'"'+(sel?" checked":"")+' aria-label="Selecionar item">':'<span style="width:22px"></span>')+
         '<div class="grow"><div style="font-weight:600">'+esc(r.desc)+'</div><div class="muted small">'+dBR(r.date)+" · "+esc(v.label)+'</div><div style="margin-top:4px"><span class="chip '+(r.status==="cancelled"?"bad":r.status)+'">'+BSTATUS[r.status]+"</span> "+docs+"</div>"+
         (r.discount>0?'<div class="muted small">Desconto '+brl(r.discount)+(r.discountReason?" · "+esc(r.discountReason):"")+"</div>":"")+
         (r.status==="open"?'<div class="actions" style="margin-top:6px"><button class="btn sm ghost" data-act="discount" data-id="'+r.id+'">Aplicar desconto</button><button class="btn sm ghost danger" data-act="cancel-charge" data-id="'+r.id+'">Cancelar cobrança</button></div><div id="disc-'+r.id+'" hidden class="form" style="margin-top:8px"><div class="two keep"><label>Desconto (R$)<input type="number" step="0.01" min="0" id="dv-'+r.id+'" value="'+(r.discount||"")+'"></label><label>Motivo<input id="dr-'+r.id+'" value="'+esc(r.discountReason||"")+'" placeholder="Autorizado por…"></label></div><button class="btn primary sm" data-act="save-discount" data-id="'+r.id+'">Salvar desconto</button></div>':"")+"</div>"+
         '<div class="amt">'+(r.status==="included"?"incluso":brl(r.amount))+"</div></div>";
     }).join("");
-    const docs=Object.entries(S.docs).filter(([,d])=>d.clientId===cid).sort((a,b)=>(b[1].createdAt||"").localeCompare(a[1].createdAt||"")).slice(0,8);
+    const docs=Object.entries(S.docs).filter(([,d])=>d.clientId===cid).sort((a,b)=>(b[1].createdAt||"").localeCompare(a[1].createdAt||"")).slice(0,30);
     openSheet(client(cid).name,
       (rows.length?items:'<div class="empty">Nada cobrável para este cliente.</div>')+
       '<div class="sep" style="margin:12px 0"></div><div class="row sb"><strong>Selecionado</strong><span class="amt" id="seltotal">'+brl(total/100)+"</span></div>"+
       '<div class="form" style="margin-top:10px"><label>Forma de pagamento<select id="b-method"><option>Pix</option><option>Dinheiro</option><option>Cartão</option><option>Transferência</option></select></label>'+
       '<button class="btn ok full" data-act="mark-paid" data-id="'+cid+'">Registrar recebimento</button>'+
       '<div class="two keep"><button class="btn" data-act="make-doc" data-id="'+cid+'">Gerar cobrança</button><button class="btn" data-act="make-doc" data-id="'+cid+'" data-paid="1">Gerar recibo</button></div></div>'+
-      (docs.length?'<div class="sep" style="margin:14px 0"></div><h3>Documentos emitidos</h3>'+docs.map(([id,d])=>'<button class="list-item" data-act="view-doc" data-id="'+id+'"><span><span class="t">'+(d.kind==="recibo"?"Recibo":"Cobrança")+'</span><br><span class="muted small">'+dBR((d.createdAt||"").slice(0,10))+" · "+d.items.length+(d.items.length===1?" item":" itens")+"</span></span><span class=\"amt\">"+brl(d.total)+"</span></button>").join(""):""),"billing",cid);
+      (docs.length?'<div class="sep" style="margin:14px 0"></div><h3>Documentos emitidos</h3><p class="muted small" style="margin-top:-4px">Toque em um documento para ver, baixar ou reenviar.</p>'+docs.map(([id,d])=>'<button class="list-item" data-act="view-doc" data-id="'+id+'"><span><span class="t">'+(d.kind==="recibo"?"Recibo":"Cobrança")+'</span><br><span class="muted small">'+dBR((d.createdAt||"").slice(0,10))+" · "+d.items.length+(d.items.length===1?" item":" itens")+"</span></span><span class=\"amt\">"+brl(d.total)+"</span></button>").join(""):""),"billing",cid);
   },
   doc(id){
     const d=S.docs[id];if(!d)return;
-    openSheet(d.kind==="recibo"?"Recibo":(d.items||[]).length&&(d.items||[]).every(i=>S.billing[i]&&S.billing[i].kind==="mensalidade")?"Renovação do plano":"Cobrança",'<div class="docbox" id="doctext">'+esc(d.text)+'</div><div class="actions"><button class="btn primary" data-act="copy" data-text="'+esc(d.text)+'">Copiar texto</button><button class="btn" data-act="doc-pdf" data-id="'+id+'">Baixar PDF</button>'+(pdfCanShare()?'<button class="btn" data-act="doc-share" data-id="'+id+'">Compartilhar PDF</button>':'')+'<button class="btn" data-act="client-billing" data-id="'+d.clientId+'">Voltar</button>'+(waLink(client(d.clientId).phone,d.text)?'<a class="btn ok" href="'+waLink(client(d.clientId).phone,d.text)+'" target="_blank" rel="noopener">Enviar por WhatsApp</a>':"")+'</div><p class="muted small">Copie ou envie direto pelo WhatsApp do cliente.</p>',"doc",id);
+    openSheet(d.kind==="recibo"?"Recibo":(d.items||[]).length&&(d.items||[]).every(i=>S.billing[i]&&S.billing[i].kind==="mensalidade")?"Renovação do plano":"Cobrança",'<p class="muted small" style="margin-top:0">Emitid'+(d.kind==="recibo"?"o":"a")+" em "+dBR((d.createdAt||"").slice(0,10))+" · "+(d.items||[]).length+((d.items||[]).length===1?" item":" itens")+" · "+brl(d.total)+'</p><div class="docbox" id="doctext">'+esc(d.text)+'</div><div class="actions"><button class="btn primary" data-act="copy" data-text="'+esc(d.text)+'">Copiar texto</button><button class="btn" data-act="doc-pdf" data-id="'+id+'">Baixar PDF</button>'+(pdfCanShare()?'<button class="btn" data-act="doc-share" data-id="'+id+'">Compartilhar PDF</button>':'')+'<button class="btn" data-act="client-billing" data-id="'+d.clientId+'">Voltar</button>'+(waLink(client(d.clientId).phone,d.text)?'<a class="btn ok" href="'+waLink(client(d.clientId).phone,d.text)+'" target="_blank" rel="noopener">Enviar / reenviar por WhatsApp</a>':"")+'</div><p class="muted small">Copie, baixe o PDF ou reenvie pelo WhatsApp do cliente quantas vezes precisar.</p>',"doc",id);
   },
   editAppt(id){
     const a=S.appts[id];if(!a)return;
@@ -1180,6 +1182,12 @@ const ACT={
     const items=[...U.sel].map(id=>Object.assign({id},S.billing[id])).filter(i=>i.clientId===cid);
     const chk=items.length&&items.every(i=>i.status===(wantPaid?"paid":"open"));
     if(items.length&&!chk)throw new Error(wantPaid?"Para recibo, selecione só itens já pagos.":"Para cobrança, selecione só itens em aberto.");
+    const key=wantPaid?"receiptDocId":"chargeDocId",prev=items.map(i=>i[key]).filter(Boolean);
+    if(prev.length){
+      const same=prev.length===items.length&&prev.every(x=>x===prev[0])&&S.docs[prev[0]];
+      if(same){toast((wantPaid?"Este recibo":"Esta cobrança")+" já foi emitid"+(wantPaid?"o":"a")+". Veja e reenvie abaixo.");SHEETS.doc(prev[0]);return}
+      throw new Error("Um dos itens já tem "+(wantPaid?"recibo":"cobrança")+" emitid"+(wantPaid?"o":"a")+". Toque em \""+(wantPaid?"recibo emitido":"cobrança emitida")+"\" no item para ver e reenviar.");
+    }
     const {mode,total}=validateSelection(items,cid);
     const text=buildDoc(mode,client(cid),items,total),docId=newId();
     await dbSet("docs",docId,{kind:mode,clientId:cid,items:items.map(i=>i.id),total,text,createdAt:nowLocal()});
