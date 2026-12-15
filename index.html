@@ -464,7 +464,8 @@ function vFin(){
   const cl=Object.entries(byClient).sort(byName),ol=Object.entries(older).sort(byName);
   const amtHtml=x=>(x.open>0?brl(x.open)+' <span class="chip open">aberto</span>':"")+(x.open>0&&x.paid>0?"<br>":"")+(x.paid>0?'<span class="muted small">'+brl(x.paid)+'</span> <span class="chip paid">pago</span>':"")+(!(x.open>0)&&!(x.paid>0)?brl(0):"");
   const exp=Object.entries(S.expenses).filter(([,e])=>e.date&&e.date.slice(0,7)===m).sort((a,b)=>b[1].date.localeCompare(a[1].date));
-  let h='<div class="card row sb"><button class="btn sm" data-act="month" data-n="-1" aria-label="Mês anterior">‹</button><strong>'+esc(cap(monthLabel(m)))+'</strong><button class="btn sm" data-act="month" data-n="1" aria-label="Próximo mês">›</button></div>';
+  let h='<div class="card row sb"><button class="btn sm" data-act="month" data-n="-1" aria-label="Mês anterior">‹</button><strong>'+esc(cap(monthLabel(m)))+'</strong><button class="btn sm" data-act="month" data-n="1" aria-label="Próximo mês">›</button></div>'+
+    '<div class="card"><div class="row sb" style="gap:8px;flex-wrap:wrap"><div><h3 style="margin:0">Relatório do mês</h3><span class="muted small">PDF com totais, clientes, serviços e despesas de '+esc(monthLabel(m))+'</span></div><div class="actions" style="margin:0"><button class="btn primary sm" data-act="month-report">📄 Baixar relatório</button>'+(pdfCanShare()?'<button class="btn sm" data-act="month-report" data-share="1">Compartilhar</button>':"")+'</div></div></div>';
   {
     const nPlan=Object.values(S.vehicles).filter(v=>v.active!==false&&planActiveInMonth(v,S.plans[v.planId],m)).length;
     h+='<div class="card"><h3>Para lançar</h3>'+
@@ -679,6 +680,71 @@ async function docPdf(id,share){
   }
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("PDF gerado.");
+}
+
+
+/* ---------- relatório do mês ---------- */
+async function monthReportPages(m){
+  const logo=await pdfLogo(),st=S.settings.main||{},sm=summarize(billingRows(),Object.values(S.expenses),m);
+  const rows=billingRows().filter(r=>r.competence===m&&(r.status==="open"||r.status==="paid"||r.status==="included"));
+  const done=Object.values(S.appts).filter(a=>a.status==="done"&&(a.start||"").slice(0,7)===m).length;
+  const byC={},bySv={};
+  for(const r of rows){
+    if(r.status!=="included"){const x=byC[r.clientId]=byC[r.clientId]||{n:0,open:0,paid:0};x.n++;x[r.status]+=Number(r.amount)||0}
+    const k=r.kind==="mensalidade"?"Mensalidades de plano":r.status==="included"?"Serviços dentro do plano":(r.desc||"Serviço").replace(/ \(plano.*$/,"");
+    const y=bySv[k]=bySv[k]||{n:0,v:0};y.n++;y.v+=Number(r.amount)||0;
+  }
+  const cl=Object.entries(byC).sort((a,b)=>(b[1].open+b[1].paid)-(a[1].open+a[1].paid));
+  const sv=Object.entries(bySv).sort((a,b)=>b[1].v-a[1].v||b[1].n-a[1].n);
+  const exp=Object.values(S.expenses).filter(e=>e.status!=="void"&&e.date&&e.date.slice(0,7)===m).sort((a,b)=>a.date.localeCompare(b.date));
+  const older=billingRows().filter(r=>r.status==="open"&&r.competence&&r.competence<m&&(r.kind==="avulso"||r.kind==="mensalidade"));
+  const pages=[];let c,y;const L=PDF_M,R=PDF_W-PDF_M,BOT=PDF_H-190;
+  const page=()=>{const cv=document.createElement("canvas");cv.width=PDF_W;cv.height=PDF_H;c=cv.getContext("2d");pages.push(cv);c.fillStyle="#fff";c.fillRect(0,0,PDF_W,PDF_H);
+    const g=c.createLinearGradient(0,0,PDF_W,0);g.addColorStop(0,PDF_C.navy);g.addColorStop(1,PDF_C.cyan);c.fillStyle=g;c.fillRect(0,0,PDF_W,16);y=80};
+  const need=h=>{if(y+h>BOT){page()}};
+  const h2=t=>{need(110);y+=30;c.textAlign="left";c.fillStyle=PDF_C.navy;pdfFont(c,32,true);c.fillText(t,L,y);y+=18;c.strokeStyle=PDF_C.cyan;c.lineWidth=3;c.beginPath();c.moveTo(L,y);c.lineTo(L+90,y);c.stroke();y+=34};
+  const row=(cols,opt)=>{opt=opt||{};need(52);if(opt.zebra){c.fillStyle=PDF_C.zebra;c.fillRect(L,y-34,R-L,50)}
+    cols.forEach(([t,x,al,b,col])=>{c.textAlign=al||"left";c.fillStyle=col||(opt.head?PDF_C.muted:PDF_C.ink);pdfFont(c,opt.head?22:25,b||opt.head);let tx=String(t);const mw=al==="left"||!al?(opt.mw||560):400;while(c.measureText(tx).width>mw&&tx.length>3)tx=tx.slice(0,-2);if(tx!==String(t))tx=tx.slice(0,-1)+"…";c.fillText(tx,x,y)});y+=50};
+  page();
+  if(logo){const h=150,w=h*logo.width/logo.height;c.drawImage(logo,L,50,w,h)}
+  c.textAlign="right";c.fillStyle=PDF_C.navy;pdfFont(c,46,true);c.fillText("RELATÓRIO DO MÊS",R,110);
+  c.fillStyle=PDF_C.cyan;pdfFont(c,34,true);c.fillText(cap(monthLabel(m)),R,156);
+  c.fillStyle=PDF_C.muted;pdfFont(c,22,false);c.fillText("Gerado em "+dBR(todayStr()),R,192);
+  y=250;
+  const kp=[["Faturado no mês",sm.faturado,true],["Já recebido",sm.recebidoDoMes],["A receber",sm.aberto],["Entrou no caixa",sm.caixa],["Despesas",sm.despesas],["Saldo de caixa",sm.saldo]];
+  const bw=(R-L-40)/3,bh=130;
+  kp.forEach(([t,v,main],i)=>{const x=L+(i%3)*(bw+20),yy=y+Math.floor(i/3)*(bh+20);pdfRR(c,x,yy,bw,bh,16);c.fillStyle=main?PDF_C.navy:PDF_C.zebra;c.fill();c.strokeStyle=PDF_C.line;c.lineWidth=2;if(!main)c.stroke();
+    c.textAlign="left";c.fillStyle=main?"#cfe6f7":PDF_C.muted;pdfFont(c,22,false);c.fillText(t,x+22,yy+44);c.fillStyle=main?"#fff":PDF_C.ink;pdfFont(c,36,true);c.fillText(brl(v),x+22,yy+98)});
+  y+=2*(bh+20)+20;
+  c.textAlign="left";c.fillStyle=PDF_C.ink;pdfFont(c,24,false);
+  c.fillText(done+" atendimento"+(done===1?"":"s")+" finalizado"+(done===1?"":"s")+" · "+cl.length+" cliente"+(cl.length===1?"":"s")+" com lançamentos · "+sm.incluidos+" serviço"+(sm.incluidos===1?"":"s")+" dentro do plano",L,y);y+=30;
+  h2("Por cliente");
+  row([["Cliente",L],["Itens",L+640,"right"],["Pago",L+850,"right"],["Em aberto",R,"right"]],{head:true});
+  cl.forEach(([cid,x],i)=>row([[client(cid).name,L],[x.n,L+640,"right"],[x.paid?brl(x.paid):"—",L+850,"right"],[x.open?brl(x.open):"—",R,"right",true,x.open?"#b4541a":PDF_C.ink]],{zebra:i%2===0,mw:520}));
+  if(!cl.length)row([["Nenhum lançamento neste mês.",L]]);
+  row([["Total",L,"left",true],[cl.reduce((s,[,x])=>s+x.n,0),L+640,"right",true],[brl(sm.recebidoDoMes),L+850,"right",true],[brl(sm.aberto),R,"right",true]]);
+  h2("Por tipo de serviço");
+  row([["Serviço",L],["Quantidade",L+780,"right"],["Valor",R,"right"]],{head:true});
+  sv.forEach(([k,x],i)=>row([[k,L],[x.n,L+780,"right"],[x.v?brl(x.v):"sem custo",R,"right"]],{zebra:i%2===0,mw:600}));
+  if(!sv.length)row([["Nenhum serviço lançado.",L]]);
+  h2("Despesas");
+  exp.forEach((e,i)=>row([[dBR(e.date),L],[e.desc+(e.category?" · "+e.category:""),L+170],[brl(e.amount),R,"right"]],{zebra:i%2===0,mw:640}));
+  if(!exp.length)row([["Sem despesas neste mês.",L]]);else row([["Total de despesas",L,"left",true],[brl(sm.despesas),R,"right",true]]);
+  if(older.length){
+    const oc={};older.forEach(r=>{const x=oc[r.clientId]=oc[r.clientId]||{n:0,v:0,ms:{}};x.n++;x.v+=Number(r.amount)||0;x.ms[r.competence.slice(5)+"/"+r.competence.slice(0,4)]=1});
+    h2("Em aberto de meses anteriores");
+    Object.entries(oc).forEach(([cid,x],i)=>row([[client(cid).name,L],[Object.keys(x.ms).join(", "),L+560],[brl(x.v),R,"right",true,"#b4541a"]],{zebra:i%2===0,mw:440}));
+  }
+  pages.forEach((cv,i)=>{const g=cv.getContext("2d");g.strokeStyle=PDF_C.line;g.lineWidth=2;g.beginPath();g.moveTo(L,PDF_H-130);g.lineTo(R,PDF_H-130);g.stroke();
+    g.textAlign="center";g.fillStyle=PDF_C.navy;g.font="bold 22px Arial, Helvetica, sans-serif";g.fillText("Vaporeasy · relatório interno de gestão",PDF_W/2,PDF_H-90);
+    const ct=[st.cnpj?"CNPJ "+st.cnpj:"",st.email||""].filter(Boolean).join(" · ");g.fillStyle=PDF_C.muted;g.font="20px Arial, Helvetica, sans-serif";if(ct)g.fillText(ct,PDF_W/2,PDF_H-58);
+    if(pages.length>1){g.textAlign="right";g.fillText((i+1)+"/"+pages.length,R,PDF_H-58)}});
+  return pages;
+}
+async function monthReport(m,share){
+  const blob=pdfBuild(await monthReportPages(m)),name="Relatorio_Vaporeasy_"+pdfSlug(cap(monthLabel(m)))+".pdf";
+  if(share){const f=new File([blob],name,{type:"application/pdf"});try{await navigator.share({files:[f],title:name})}catch(e){if(e&&e.name==="AbortError")return;throw new Error("Não foi possível compartilhar. Use Baixar.")}return}
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("Relatório gerado.");
 }
 
 /* ---------- orcamentos ---------- */
@@ -1029,6 +1095,7 @@ function previewAppt(){
 
 /* ---------- ações ---------- */
 const ACT={
+  "month-report":b=>run(async()=>{b.disabled=true;try{await monthReport(U.month,!!b.dataset.share)}finally{b.disabled=false}}),
   "cal-day":b=>{U.day=b.dataset.d;render()},
   "cal-nav":b=>{U.calM=isoDay(Date.UTC(+U.calM.slice(0,4),+U.calM.slice(5)-1+Number(b.dataset.n),1)).slice(0,7);render()},
   "cal-toggle":()=>{U.calOpen=!U.calOpen;render()},
