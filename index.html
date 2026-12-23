@@ -1019,9 +1019,9 @@ const SHEETS={
   newAppt(arg){
     const cl=activeList("clients");
     if(!cl.length||!activeList("services").length){openSheet("Agendar",'<div class="note">Cadastre ao menos um cliente com veículo e um serviço antes de agendar.</div>',"newAppt");return}
-    const cid=(arg&&arg.clientId)||cl[0][0];
+    const cid=(arg&&S.clients[arg.clientId]&&arg.clientId)||"";
     openSheet("Agendar",'<div class="form">'+
-      '<label>Cliente<select id="a-client">'+opt(cl,cid)+'</select></label>'+
+      '<div><label>Cliente<input id="a-cq" type="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Digite nome, telefone ou placa" value="'+esc(cid?client(cid).name:"")+'"></label><input type="hidden" id="a-client" value="'+cid+'"><div id="a-clist"></div></div>'+
       '<label>Veículo<select id="a-veh"></select></label>'+
       '<div class="two"><label>Serviço<select id="a-svc">'+opt(activeList("services"),"")+'</select></label><label>Equipe<select id="a-team"><option value="">Sem equipe</option>'+opt(activeList("team"),"")+'</select></label></div>'+
       '<div id="a-extra"></div><button type="button" class="btn sm" data-act="a-add-svc">+ Adicionar outro serviço</button>'+
@@ -1162,8 +1162,22 @@ const SHEETS={
   }
 };
 
+/* Busca de cliente no agendamento: ignora acentos e aceita nome, telefone ou placa. */
+function clientSearchHtml(q){
+  const words=nameKey(q).split(" ").filter(Boolean);if(!words.length)return "";
+  const pk=plateKey(q),dg=q.replace(/\D/g,""),hit=[];
+  activeList("clients").forEach(([id,c])=>{
+    const n=nameKey(c.name),vs=vehiclesOf(id);
+    const byName=words.every(w=>n.includes(w)),byPlate=pk.length>=3&&vs.some(([,v])=>plateKey(v.plate).includes(pk)),byPhone=dg.length>=4&&/^[\d\s()+-]+$/.test(q.trim())&&String(c.phone||"").replace(/\D/g,"").includes(dg);
+    if(byName||byPlate||byPhone)hit.push([n.startsWith(words[0])?0:1,id,c,vs]);
+  });
+  if(!hit.length)return '<div class="empty">Nenhum cliente encontrado.</div>';
+  hit.sort((x,y)=>x[0]-y[0]);
+  return hit.slice(0,8).map(([,id,c,vs])=>'<button type="button" class="list-item" data-act="a-pick" data-id="'+id+'"><span><span class="t">'+esc(c.name)+'</span><br><span class="muted small">'+esc([c.condo,c.apt].filter(Boolean).concat(vs.map(([,v])=>v.label+(v.plate?" · "+v.plate:""))).join(" · ")||"Sem veículo")+"</span></span></button>").join("")+(hit.length>8?'<p class="muted small" style="margin:6px 0 0">Mais '+(hit.length-8)+". Continue digitando para filtrar.</p>":"");
+}
 function fillVehicles(){
-  const cid=$("#a-client").value,vs=vehiclesOf(cid);
+  const cid=$("#a-client").value;if(!cid){$("#a-veh").innerHTML='<option value="">Escolha o cliente primeiro</option>';return}
+  const vs=vehiclesOf(cid);
   $("#a-veh").innerHTML=vs.length?vs.map(([id,v])=>'<option value="'+id+'">'+esc(v.label+(v.plate?" · "+v.plate:""))+"</option>").join(""):'<option value="">Cadastre um veículo para este cliente</option>';
 }
 function candidate(){
@@ -1271,7 +1285,8 @@ const ACT={
   "a-del-svc":b=>{const d=b.closest(".two");if(d)d.remove();previewAppt()},
   "save-appt":b=>run(async()=>{
     const c=candidate(),cid=$("#a-client").value,svcIds=apptSvcIds();
-    if(!cid||!c.vehicleId||!svcIds.length)throw new Error("Escolha cliente, veículo e serviço.");
+    if(!cid)throw new Error("Escolha o cliente na lista da busca.");
+    if(!c.vehicleId||!svcIds.length)throw new Error("Escolha cliente, veículo e serviço.");
     if(!c.date||!c.time)throw new Error("Informe data e hora.");
     const dates=seriesDates(c.date,$("#a-freq").value,Number($("#a-count").value));
     const seriesId=dates.length>1?newId():"",notes=$("#a-notes").value.trim();
@@ -1289,6 +1304,7 @@ const ACT={
       toast(rows.length+" agendado"+(rows.length===1?"":"s")+(dup?" · "+dup+" já existia"+(dup===1?"":"m"):"")+(bad?" · "+bad+" com conflito, não criado"+(bad===1?"":"s"):""));
     }finally{b.disabled=false}
   }),
+  "a-pick":b=>{$("#a-client").value=b.dataset.id;$("#a-cq").value=client(b.dataset.id).name;$("#a-clist").innerHTML="";$("#a-cq").blur();fillVehicles();previewAppt()},
   "chk-open":()=>SHEETS.check(),
   "chk-day":b=>{U.day=b.dataset.d;closeSheet();render();window.scrollTo(0,0)},
   "chk-renew":b=>{const x=agendaCheck().rep.find(r=>r.key===b.dataset.k);if(!x)return SHEETS.check();SHEETS.newAppt({clientId:x.a.clientId,vehicleId:x.a.vehicleId,serviceId:x.a.serviceId,teamId:x.a.teamId,date:x.next,time:x.a.start.slice(11,16),freq:x.freq})},
@@ -1502,7 +1518,6 @@ document.addEventListener("change",e=>{
   else if(t.dataset&&t.dataset.user)changeUser(t);
   else if(["q-type","q-client","q-plan","q-veh"].includes(t.id)){qSync();if(t.id==="q-client"&&U.qd)U.qd.vehicleId="";if(t.id==="q-type"&&U.qd)U.qd.vehicleId="";SHEETS.quote()}
   else if(t.id==="q-cat"){qSync();const s=S.services[t.value];if(s&&U.qd){const last=U.qd.items[U.qd.items.length-1];if(last&&!last.desc&&!last.price)U.qd.items.pop();U.qd.items.push({desc:s.name,price:String(s.price)});SHEETS.quote()}}
-  else if(t.id==="a-client"){fillVehicles();previewAppt()}
   else if(t.id==="a-freq"){$("#a-count").value=t.value==="none"?52:REPEAT_MAX[t.value];previewAppt()}
   else if(["a-veh","a-svc","a-team","a-date","a-time","a-count"].includes(t.id)||t.classList.contains("a-xsvc"))previewAppt();
   else if(t.dataset&&t.dataset.sel){
@@ -1524,6 +1539,7 @@ document.addEventListener("submit",e=>{
 });
 document.addEventListener("input",e=>{
   if(e.target.id==="cq"){U.q=e.target.value;const l=$("#clist");if(l)l.innerHTML=clientListHtml()}
+  else if(e.target.id==="a-cq"){$("#a-client").value="";$("#a-clist").innerHTML=clientSearchHtml(e.target.value);fillVehicles();previewAppt()}
   else if(e.target.id==="a-count")previewAppt();
 });
 async function importRead(inp){
