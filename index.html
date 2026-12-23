@@ -185,6 +185,52 @@ function findConflict(cand,appts){
   }
   return null;
 }
+/* Mesmo carro + mesmo serviço no mesmo dia = duplicado, em qualquer horário.
+   Carro é reconhecido pela placa, para pegar também veículo cadastrado duas vezes. */
+const REPEAT_MAX={none:1,weekly:52,biweekly:26,monthly:12};
+const plateKey=p=>String(p||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+const nameKey=n=>String(n||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim();
+const phoneKey=p=>{const d=String(p||"").replace(/\D/g,"").replace(/^55(?=\d{10,11}$)/,"");return d.length>=10?d:""};
+const carKey=(vid,vehicles)=>plateKey((vehicles[vid]||{}).plate)||vid;
+function findDup(cand,appts,vehicles,exceptId){
+  const k=carKey(cand.vehicleId,vehicles),d=cand.start.slice(0,10);
+  for(const [id,a] of Object.entries(appts)){
+    if(id!==exceptId&&a.status!=="cancelled"&&a.start.slice(0,10)===d&&a.serviceId===cand.serviceId&&carKey(a.vehicleId,vehicles)===k)return {id,a};
+  }
+  return null;
+}
+function dupAppts(appts,vehicles,from){
+  const g={};
+  Object.entries(appts).forEach(([id,a])=>{const d=a.start.slice(0,10);if(a.status==="cancelled"||d<from)return;const k=carKey(a.vehicleId,vehicles)+"|"+d+"|"+a.serviceId;(g[k]=g[k]||[]).push(id)});
+  return Object.values(g).filter(x=>x.length>1).map(x=>x.sort((m,n)=>appts[m].start.localeCompare(appts[n].start)||m.localeCompare(n))).sort((x,y)=>appts[x[0]].start.localeCompare(appts[y[0]].start));
+}
+/* Repetições que acabaram nos últimos 60 dias ou acabam nos próximos 30. */
+function endingRepeats(appts,vehicles,clients,today){
+  const g={};
+  Object.values(appts).forEach(a=>{
+    const v=vehicles[a.vehicleId],c=clients[a.clientId];
+    if(!v||!c||v.active===false||c.active===false)return;
+    const d=a.start.slice(0,10),wd=new Date(utc(d)).getUTCDay(),k=a.vehicleId+"|"+wd,o=g[k]||(g[k]={key:k,vid:a.vehicleId,on:{},off:[]});
+    if(a.status==="cancelled")o.off.push(d);else if(!o.on[d]||a.start<o.on[d].start)o.on[d]=a;
+  });
+  const all=Object.values(g).map(o=>Object.assign(o,{days:Object.keys(o.on).sort()})).filter(o=>o.days.length),out=[];
+  for(const o of all){
+    const n=o.days.length,last=o.days[n-1];
+    if(n<3||last<addDays(today,-60)||last>addDays(today,30))continue;
+    const tail=o.days.slice(-4),gaps=tail.slice(1).map((d,i)=>Math.round((utc(d)-utc(tail[i]))/864e5)),m=Math.min(...gaps);
+    const freq=m===7?"weekly":m===14?"biweekly":(m===28||m===35)?"monthly":"";
+    if(!freq||gaps.filter(x=>freq==="monthly"?(x===28||x===35):x===m).length<2)continue;
+    if(new Set(o.off.filter(d=>d>last)).size>1)continue;
+    if(all.some(x=>x!==o&&x.vid===o.vid&&x.days.length>1&&x.days[0]>last))continue;
+    let next=last,i=0;do{i++;next=freq==="monthly"?monthlySame(last,i):addDays(last,(freq==="weekly"?7:14)*i)}while(next<today);
+    out.push({key:o.key,last,next,freq,a:o.on[last]});
+  }
+  return out.sort((x,y)=>x.last.localeCompare(y.last));
+}
+function dupGroups(rows,keyOf){
+  const g={};rows.forEach(([id,x])=>{const k=keyOf(x);if(k)(g[k]=g[k]||[]).push(id)});
+  return Object.values(g).filter(x=>x.length>1);
+}
 /* Plano e avulso: a recorrência NUNCA decide. Só vale plano ativo do veículo na data
    e visitas restantes no mês. Passou da cota, vira avulso. */
 function planActiveOn(v,plan,date){return !!(v&&v.planId&&plan&&v.planFrom&&v.planFrom<=date&&(!v.planTo||date<=v.planTo))}
@@ -307,6 +353,7 @@ const SB={
     return out;
   },
   async set(c,id,data){await this.api("/rest/v1/records?on_conflict=collection,id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:{collection:c,id:id,data:data,updated_at:new Date().toISOString()}})},
+  async setMany(c,rows){const at=new Date().toISOString();await this.api("/rest/v1/records?on_conflict=collection,id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:rows.map(([id,data])=>({collection:c,id,data,updated_at:at}))})},
   async merge(c,id,patch){
     const r=await this.api("/rest/v1/rpc/records_merge",{method:"POST",body:{p_collection:c,p_id:id,p_patch:patch}});
     if(!r)throw new Error("Não foi possível salvar: registro não encontrado ou sem permissão.");
@@ -320,6 +367,9 @@ const SB={
   }
 };
 async function dbSet(col,id,data){if(!db)throw new Error("Sem conexão com o banco de dados.");await SB.set(col,id,data);S[col][id]=data}
+async function dbSetMany(col,rows){if(!db)throw new Error("Sem conexão com o banco de dados.");if(!rows.length)return;await SB.setMany(col,rows);rows.forEach(([id,d])=>{S[col][id]=d})}
+/* Relê do banco antes de gravar, para não duplicar o que outra pessoa acabou de lançar. */
+async function dbFresh(...cols){if(!db)throw new Error("Sem conexão com o banco de dados.");await Promise.all(cols.map(async c=>{const m={};(await SB.col(c)).forEach(r=>{m[r.id]=r.data});S[c]=m;loadedSig[c]=JSON.stringify(m)}))}
 async function dbUpd(col,id,patch){if(!db)throw new Error("Sem conexão com o banco de dados.");const r=await SB.merge(col,id,patch);S[col][id]=r}
 async function run(fn){try{await fn()}catch(e){toast((e&&e.message)||"Não foi possível salvar.",true)}}
 
@@ -406,9 +456,33 @@ function apptCard(id,a){
 function dayAppts(){
   return Object.entries(S.appts).filter(([,a])=>a.start.slice(0,10)===U.day&&(!U.tech||a.teamId===U.teamId)).sort((x,y)=>x[1].start.localeCompare(y[1].start));
 }
+const FREQ={weekly:"toda semana",biweekly:"a cada 15 dias",monthly:"todo mês"};
+function agendaCheck(){
+  const off=(S.settings||{}).agendaCheck||{},act=col=>Object.entries(S[col]).filter(([,x])=>x.active!==false);
+  const keep=(p,ids)=>{const k=p+ids.slice().sort().join("|");return off[k]?null:{k,ids}};
+  const cars=act("vehicles").filter(([,v])=>S.clients[v.clientId]&&S.clients[v.clientId].active!==false);
+  const byName=dupGroups(act("clients"),c=>nameKey(c.name)),byPhone=dupGroups(act("clients"),c=>phoneKey(c.phone)),seen=new Set(),cl=[];
+  byName.concat(byPhone).forEach(ids=>{const k=ids.slice().sort().join("|");if(!seen.has(k)){seen.add(k);cl.push(ids)}});
+  return {
+    rep:endingRepeats(S.appts,S.vehicles,S.clients,todayStr()).filter(x=>off["r|"+x.key]!==x.last),
+    ap:dupAppts(S.appts,S.vehicles,monthlyStart(-1)).map(x=>keep("a|",x)).filter(Boolean),
+    ve:dupGroups(cars,v=>plateKey(v.plate)).map(x=>keep("v|",x)).filter(Boolean),
+    cl:cl.map(x=>keep("c|",x)).filter(Boolean)
+  };
+}
+function monthlyStart(k){const t=todayStr();return isoDay(Date.UTC(+t.slice(0,4),+t.slice(5,7)-1+k,1))}
+function checkCard(){
+  if(U.loaded<COLS.length)return "";
+  const k=agendaCheck(),p=[],n=(x,a,b)=>{if(x)p.push(x+" "+(x===1?a:b))};
+  n(k.rep.length,"repetição acabando ou parada","repetições acabando ou paradas");
+  n(k.ap.length,"atendimento repetido","atendimentos repetidos");
+  n(k.ve.length,"placa repetida","placas repetidas");
+  n(k.cl.length,"cliente possivelmente repetido","clientes possivelmente repetidos");
+  return p.length?'<div class="note" id="chk-card"><b>Conferir agenda</b><br>'+esc(p.join(" · "))+'<div class="actions" style="margin-top:8px"><button class="btn sm primary" data-act="chk-open">Ver e corrigir</button></div></div>':"";
+}
 function vAgenda(){
   const list=dayAppts(),act=list.filter(([,a])=>a.status!=="cancelled"),done=act.filter(([,a])=>a.status==="done").length;
-  return dayBar()+
+  return checkCard()+dayBar()+
     '<div class="row sb"><span class="muted small">'+act.length+" atendimento"+(act.length===1?"":"s")+" · "+done+" finalizado"+(done===1?"":"s")+'</span><button class="btn primary" data-act="new-appt">+ Agendar neste dia</button></div>'+
     (list.length?list.map(([id,a])=>apptCard(id,a)).join(""):'<div class="card empty">Nenhum atendimento neste dia.</div>');
 }
@@ -928,6 +1002,20 @@ function careHtml(vid,v){
 const opt=(arr,sel,labelKey)=>arr.map(([id,x])=>'<option value="'+id+'"'+(id===sel?" selected":"")+">"+esc(x[labelKey||"name"])+"</option>").join("");
 
 const SHEETS={
+  check(){
+    const k=agendaCheck(),ign=(key,val)=>'<button class="btn sm ghost" data-act="chk-ignore" data-k="'+esc(key)+'" data-v="'+esc(val||"1")+'">Está certo, não avisar</button>';
+    const sec=(t,h,list)=>list.length?'<h3 style="margin:16px 0 4px">'+t+" ("+list.length+')</h3><p class="muted small" style="margin:0 0 8px">'+h+"</p>"+list.join(""):"";
+    const box=x=>'<div class="card" style="margin:8px 0">'+x+"</div>",car=id=>{const v=vehicle(id);return esc(v.label+(v.plate?" · "+v.plate:""))};
+    const wd=d=>new Date(utc(d)).toLocaleDateString("pt-BR",{weekday:"long",timeZone:"UTC"});
+    const h=sec("Repetições acabando ou paradas","Renovar abre o agendamento preenchido, para você conferir as datas antes de salvar.",k.rep.map(x=>box("<b>"+esc(client(x.a.clientId).name)+'</b><div class="muted small">'+car(x.a.vehicleId)+"<br>"+FREQ[x.freq]+", "+esc(wd(x.last))+" · última em "+dBR(x.last)+'</div><div class="actions"><button class="btn sm primary" data-act="chk-renew" data-k="'+esc(x.key)+'">Renovar</button>'+ign("r|"+x.key,x.last)+"</div>")))+
+    sec("Atendimentos repetidos","Mesmo carro e mesmo serviço no mesmo dia. Cancele o que sobra.",k.ap.map(g=>box("<b>"+esc(client(S.appts[g.ids[0]].clientId).name)+'</b><div class="muted small">'+car(S.appts[g.ids[0]].vehicleId)+"<br>"+esc((S.services[S.appts[g.ids[0]].serviceId]||{name:"Serviço"}).name)+" · "+dBR(S.appts[g.ids[0]].start.slice(0,10))+"</div>"+
+      g.ids.map(id=>{const a=S.appts[id],b=S.billing[id];return '<div class="row sb" style="margin-top:8px"><span class="small">'+esc(a.start.slice(11,16))+" · "+STATUS[a.status]+(b?" · "+esc(BSTATUS[b.status]||""):"")+"</span>"+(b?'<span class="muted small">Já lançado</span>':a.status==="doing"?"":'<button class="btn sm danger ghost" data-act="chk-cancel" data-id="'+id+'">Cancelar este</button>')+"</div>"}).join("")+
+      (g.ids.every(id=>S.billing[id])?'<p class="muted small">Os dois já estão no financeiro. Se for erro, cancele a cobrança a mais nas cobranças do cliente.</p>':"")+
+      '<div class="actions"><button class="btn sm" data-act="chk-day" data-d="'+S.appts[g.ids[0]].start.slice(0,10)+'">Ver o dia</button>'+ign(g.k)+"</div>")))+
+    sec("Placas repetidas","O mesmo carro pode estar cadastrado duas vezes.",k.ve.map(g=>box(g.ids.map(id=>'<button class="list-item" data-act="open-client" data-id="'+esc(vehicle(id).clientId)+'"><span>'+car(id)+'<br><span class="muted small">'+esc(client(vehicle(id).clientId).name)+"</span></span></button>").join("")+'<div class="actions">'+ign(g.k)+"</div>")))+
+    sec("Clientes possivelmente repetidos","Mesmo nome ou mesmo telefone. Pode ser gente da mesma família, então confira antes.",k.cl.map(g=>box(g.ids.map(id=>{const c=client(id);return '<button class="list-item" data-act="open-client" data-id="'+id+'"><span>'+esc(c.name)+'<br><span class="muted small">'+esc([c.phone,c.condo,c.apt].filter(Boolean).join(" · ")||"Sem telefone")+" · "+vehiclesOf(id).length+" veículo(s)</span></span></button>"}).join("")+'<div class="actions">'+ign(g.k)+"</div>")));
+    openSheet("Conferir agenda",h||'<div class="empty">Tudo certo. Nada para conferir.</div>',"check");
+  },
   newAppt(arg){
     const cl=activeList("clients");
     if(!cl.length||!activeList("services").length){openSheet("Agendar",'<div class="note">Cadastre ao menos um cliente com veículo e um serviço antes de agendar.</div>',"newAppt");return}
@@ -938,11 +1026,13 @@ const SHEETS={
       '<div class="two"><label>Serviço<select id="a-svc">'+opt(activeList("services"),"")+'</select></label><label>Equipe<select id="a-team"><option value="">Sem equipe</option>'+opt(activeList("team"),"")+'</select></label></div>'+
       '<div id="a-extra"></div><button type="button" class="btn sm" data-act="a-add-svc">+ Adicionar outro serviço</button>'+
       '<div class="two keep"><label>Data<input type="date" id="a-date" value="'+U.day+'"></label><label>Hora<input type="time" id="a-time" value="08:00"></label></div>'+
-      '<div class="two keep"><label>Repetir<select id="a-freq"><option value="none">Não repetir</option><option value="weekly">Toda semana</option><option value="biweekly">A cada 15 dias</option><option value="monthly">Todo mês (mesmo dia da semana)</option></select></label><label>Quantas vezes<input type="number" id="a-count" min="1" max="52" value="4"></label></div>'+
+      '<div class="two keep"><label>Repetir<select id="a-freq"><option value="none">Não repetir</option><option value="weekly">Toda semana</option><option value="biweekly">A cada 15 dias</option><option value="monthly">Todo mês (mesmo dia da semana)</option></select></label><label>Quantas vezes<input type="number" id="a-count" min="1" max="52" value="52"></label></div>'+
       '<label>Observação<textarea id="a-notes" placeholder="Portaria, vaga, cuidado especial…"></textarea></label>'+
       '<div id="a-prev" class="small"></div>'+
       '<button class="btn primary full" data-act="save-appt">Agendar</button></div>',"newAppt",arg);
-    fillVehicles();previewAppt();
+    fillVehicles();
+    if(arg&&arg.vehicleId){$("#a-veh").value=arg.vehicleId;if(S.services[arg.serviceId])$("#a-svc").value=arg.serviceId;$("#a-team").value=arg.teamId||"";if($("#a-team").selectedIndex<0)$("#a-team").value="";$("#a-date").value=arg.date;$("#a-time").value=arg.time;$("#a-freq").value=arg.freq;$("#a-count").value=REPEAT_MAX[arg.freq]}
+    previewAppt();
   },
   client(id){
     const c=S.clients[id]||{},vs=id?vehiclesOf(id):[];
@@ -1083,17 +1173,35 @@ function candidate(){
 }
 function apptSvcIds(){return [$("#a-svc").value].concat([...document.querySelectorAll(".a-xsvc")].map(e=>e.value)).filter(Boolean)}
 function addMin(hhmm,n){const t=(+hhmm.slice(0,2))*60+(+hhmm.slice(3,5))+n;return String(Math.floor(t/60)%24).padStart(2,"0")+":"+String(t%60).padStart(2,"0")}
+/* O que será criado em um dia. A prévia e o salvar usam a mesma regra. */
+function planDay(d,c){
+  const rows=[],used=new Set();let off=0,dup=0,bad=0;
+  for(const svcId of apptSvcIds()){
+    const m=Number((S.services[svcId]||{}).minutes)||60,start=d+"T"+addMin(c.time,off),x={start,minutes:m,teamId:c.teamId,vehicleId:c.vehicleId,serviceId:svcId};off+=m;
+    if(used.has(svcId)||findDup(x,S.appts,S.vehicles)){dup++;continue}
+    used.add(svcId);
+    if(findConflict(x,S.appts)){bad++;continue}
+    rows.push(x);
+  }
+  return {rows,dup,bad};
+}
 function previewAppt(){
   const el=$("#a-prev");if(!el)return;
   const c=candidate();if(!c.date||!c.time||!c.vehicleId){el.innerHTML="";return}
   const dates=seriesDates(c.date,$("#a-freq").value,Number($("#a-count").value));
   const wd=d=>new Date(utc(d)).toLocaleDateString("pt-BR",{weekday:"short",day:"2-digit",month:"2-digit",timeZone:"UTC"});
-  const bad=[];
-  dates.forEach(d=>{const x=findConflict({start:d+"T"+c.time,minutes:c.minutes,teamId:c.teamId,vehicleId:c.vehicleId},S.appts);if(x)bad.push(d)});
-  el.innerHTML='<div class="muted">'+dates.length+" data"+(dates.length===1?"":"s")+": "+dates.map(d=>'<span class="chip'+(bad.includes(d)?" bad":"")+'">'+esc(wd(d))+"</span>").join(" ")+"</div>"+(bad.length?'<div class="note bad" style="margin-top:8px">'+bad.length+" data"+(bad.length===1?"":"s")+" em vermelho já tem compromisso com a mesma equipe ou veículo no horário. Essas não serão criadas.</div>":"");
+  const st={};dates.forEach(d=>{const p=planDay(d,c);st[d]=p.dup?"dup":p.bad?"bad":""});
+  const bad=dates.filter(d=>st[d]==="bad"),dup=dates.filter(d=>st[d]==="dup"),nd=n=>n+" data"+(n===1?"":"s");
+  el.innerHTML='<div class="muted">'+nd(dates.length)+(dates.length>1?", até "+dBR(dates[dates.length-1]):"")+'<div style="max-height:150px;overflow:auto;margin-top:6px">'+dates.map(d=>'<span class="chip'+(st[d]?" bad":"")+'">'+esc(wd(d))+"</span>").join(" ")+"</div></div>"+
+    (dup.length?'<div class="note bad" style="margin-top:8px">'+nd(dup.length)+" já "+(dup.length===1?"tem":"têm")+" este carro com este serviço: "+esc(dup.slice(0,6).map(wd).join(", "))+(dup.length>6?"…":"")+". Não vou duplicar.</div>":"")+
+    (bad.length?'<div class="note bad" style="margin-top:8px">'+nd(bad.length)+" com compromisso da mesma equipe ou veículo no horário: "+esc(bad.slice(0,6).map(wd).join(", "))+(bad.length>6?"…":"")+". Não "+(bad.length===1?"será criada":"serão criadas")+"; escolha outro horário ou equipe.</div>":"");
 }
 
 /* ---------- ações ---------- */
+function armed(b,msg){
+  if(b.dataset.armed==="1")return true;
+  const old=b.textContent;b.dataset.armed="1";b.textContent=msg;setTimeout(()=>{b.dataset.armed="";b.textContent=old},5000);return false;
+}
 const ACT={
   "month-report":b=>run(async()=>{b.disabled=true;try{await monthReport(U.month,!!b.dataset.share)}finally{b.disabled=false}}),
   "cal-day":b=>{U.day=b.dataset.d;render()},
@@ -1166,29 +1274,44 @@ const ACT={
     if(!cid||!c.vehicleId||!svcIds.length)throw new Error("Escolha cliente, veículo e serviço.");
     if(!c.date||!c.time)throw new Error("Informe data e hora.");
     const dates=seriesDates(c.date,$("#a-freq").value,Number($("#a-count").value));
-    const seriesId=dates.length>1?newId():"";
-    let made=0,skipped=0;b.disabled=true;
-    for(const d of dates){
-      let off=0;
-      for(const svcId of svcIds){
-        const m=Number((S.services[svcId]||{}).minutes)||60,start=d+"T"+addMin(c.time,off);off+=m;
-        if(findConflict({start,minutes:m,teamId:c.teamId,vehicleId:c.vehicleId},S.appts)){skipped++;continue}
-        await dbSet("appts",newId(),{clientId:cid,vehicleId:c.vehicleId,serviceId:svcId,teamId:c.teamId,start,minutes:m,status:"scheduled",seriesId,notes:$("#a-notes").value.trim(),createdAt:nowLocal()});
-        made++;
+    const seriesId=dates.length>1?newId():"",notes=$("#a-notes").value.trim();
+    b.disabled=true;
+    try{
+      await dbFresh("appts","vehicles");
+      const rows=[];let dup=0,bad=0;
+      for(const d of dates){
+        const p=planDay(d,c);dup+=p.dup;bad+=p.bad;
+        p.rows.forEach(x=>rows.push([newId(),{clientId:cid,vehicleId:x.vehicleId,serviceId:x.serviceId,teamId:x.teamId,start:x.start,minutes:x.minutes,status:"scheduled",seriesId,notes,createdAt:nowLocal()}]));
       }
-    }
-    closeSheet();U.day=dates[0];render();
-    toast(made+" agendado"+(made===1?"":"s")+(skipped?" · "+skipped+" com conflito, não criado"+(skipped===1?"":"s"):""),skipped>0&&made===0);
+      if(!rows.length){previewAppt();throw new Error(dup?"Este carro já está agendado com este serviço. Nada foi duplicado.":"Horário ocupado. Nada foi agendado.")}
+      await dbSetMany("appts",rows);
+      closeSheet();U.day=rows[0][1].start.slice(0,10);render();
+      toast(rows.length+" agendado"+(rows.length===1?"":"s")+(dup?" · "+dup+" já existia"+(dup===1?"":"m"):"")+(bad?" · "+bad+" com conflito, não criado"+(bad===1?"":"s"):""));
+    }finally{b.disabled=false}
   }),
+  "chk-open":()=>SHEETS.check(),
+  "chk-day":b=>{U.day=b.dataset.d;closeSheet();render();window.scrollTo(0,0)},
+  "chk-renew":b=>{const x=agendaCheck().rep.find(r=>r.key===b.dataset.k);if(!x)return SHEETS.check();SHEETS.newAppt({clientId:x.a.clientId,vehicleId:x.a.vehicleId,serviceId:x.a.serviceId,teamId:x.a.teamId,date:x.next,time:x.a.start.slice(11,16),freq:x.freq})},
+  "chk-ignore":b=>run(async()=>{const p={[b.dataset.k]:b.dataset.v};await dbFresh("settings");if(S.settings.agendaCheck)await dbUpd("settings","agendaCheck",p);else await dbSet("settings","agendaCheck",p);SHEETS.check();render()}),
+  "chk-cancel":b=>{
+    if(!armed(b,"Toque de novo para cancelar"))return;
+    run(async()=>{await dbFresh("appts","billing");const a=S.appts[b.dataset.id];if(!a||S.billing[b.dataset.id]||a.status==="doing")throw new Error("Este atendimento mudou. Confira de novo.");await dbUpd("appts",b.dataset.id,{status:"cancelled",cancelledAt:nowLocal()});toast("Atendimento cancelado.");SHEETS.check();render()});
+  },
   "save-client":b=>run(async()=>{
     const name=$("#c-name").value.trim();if(!name)throw new Error("Informe o nome do cliente.");
+    if(!b.dataset.id){
+      const ph=phoneKey($("#c-phone").value),t=activeList("clients").find(([,x])=>nameKey(x.name)===nameKey(name)||(ph&&phoneKey(x.phone)===ph));
+      if(t&&!armed(b,"Já existe. Salvar mesmo assim?")){toast("Já existe: "+t[1].name+(t[1].phone?" · "+t[1].phone:"")+".",true);return}
+    }
     const id=b.dataset.id||newId(),old=S.clients[id]||{};
     await dbSet("clients",id,Object.assign({},old,{name,phone:$("#c-phone").value.trim(),condo:$("#c-condo").value.trim(),apt:$("#c-apt").value.trim(),spot:$("#c-spot").value.trim(),notes:$("#c-notes").value.trim(),visitPrice:$("#c-vprice").value?Number($("#c-vprice").value):""}));
     toast("Cliente salvo.");SHEETS.client(id);render();
   }),
   "save-vehicle":b=>run(async()=>{
     const label=$("#v-label").value.trim();if(!label)throw new Error("Informe marca e modelo.");
-    const plan=$("#v-plan").value,from=$("#v-from").value,to=$("#v-to").value;
+    const plan=$("#v-plan").value,from=$("#v-from").value,to=$("#v-to").value,pk=plateKey($("#v-plate").value);
+    const same=pk&&Object.entries(S.vehicles).find(([k,x])=>k!==b.dataset.id&&x.active!==false&&plateKey(x.plate)===pk);
+    if(same&&pk!==plateKey((S.vehicles[b.dataset.id]||{}).plate)&&!armed(b,"Placa repetida. Salvar mesmo assim?")){toast("Esta placa já está em "+client(same[1].clientId).name+".",true);return}
     if(plan&&!from)throw new Error("Informe quando o plano começa.");
     if(plan&&to&&to<from)throw new Error("O fim do plano não pode ser antes do início.");
     const id=b.dataset.id||newId(),old=S.vehicles[id]||{};
@@ -1197,6 +1320,7 @@ const ACT={
   }),
   "launch":b=>run(async()=>{
     b.disabled=true;
+    await dbFresh("appts","billing").catch(e=>{b.disabled=false;throw e});
     const incl={};
     for(const r of billingRows())if(r.status==="included")incl[r.vehicleId+"|"+r.competence]=(incl[r.vehicleId+"|"+r.competence]||0)+1;
     let n=0;
@@ -1215,6 +1339,7 @@ const ACT={
   }),
   "gen-mensal":b=>run(async()=>{
     b.disabled=true;let n=0;
+    await dbFresh("billing").catch(e=>{b.disabled=false;throw e});
     for(const [vid,v,plan] of pendingMensal(U.month)){
       const id="m_"+vid+"_"+U.month;if(S.billing[id])continue;
       await dbSet("billing",id,{kind:"mensalidade",status:"open",clientId:v.clientId,vehicleId:vid,competence:U.month,date:U.month+"-01",desc:"Mensalidade "+plan.name,gross:planPrice(plan,v),discount:0,amount:planPrice(plan,v),createdAt:nowLocal()});
@@ -1312,6 +1437,7 @@ const ACT={
     const date=$("#ea-date").value,time=$("#ea-time").value,svcId=$("#ea-svc").value,teamId=$("#ea-team").value;
     if(!date||!time||!svcId)throw new Error("Informe serviço, data e hora.");
     const minutes=Number((S.services[svcId]||{}).minutes)||60,start=date+"T"+time;
+    if((date!==a.start.slice(0,10)||svcId!==a.serviceId)&&findDup({start,vehicleId:a.vehicleId,serviceId:svcId},S.appts,S.vehicles,id))throw new Error("Este carro já tem este serviço nesse dia.");
     const others={};Object.entries(S.appts).forEach(([k,x])=>{if(k!==id)others[k]=x});
     if(findConflict({start,minutes,teamId,vehicleId:a.vehicleId},others))throw new Error("Já existe compromisso da mesma equipe ou do mesmo veículo nesse horário.");
     await dbUpd("appts",id,{start,minutes,serviceId:svcId,teamId,notes:$("#ea-notes").value.trim()});
@@ -1377,7 +1503,8 @@ document.addEventListener("change",e=>{
   else if(["q-type","q-client","q-plan","q-veh"].includes(t.id)){qSync();if(t.id==="q-client"&&U.qd)U.qd.vehicleId="";if(t.id==="q-type"&&U.qd)U.qd.vehicleId="";SHEETS.quote()}
   else if(t.id==="q-cat"){qSync();const s=S.services[t.value];if(s&&U.qd){const last=U.qd.items[U.qd.items.length-1];if(last&&!last.desc&&!last.price)U.qd.items.pop();U.qd.items.push({desc:s.name,price:String(s.price)});SHEETS.quote()}}
   else if(t.id==="a-client"){fillVehicles();previewAppt()}
-  else if(["a-veh","a-svc","a-team","a-date","a-time","a-freq","a-count"].includes(t.id)||t.classList.contains("a-xsvc"))previewAppt();
+  else if(t.id==="a-freq"){$("#a-count").value=t.value==="none"?52:REPEAT_MAX[t.value];previewAppt()}
+  else if(["a-veh","a-svc","a-team","a-date","a-time","a-count"].includes(t.id)||t.classList.contains("a-xsvc"))previewAppt();
   else if(t.dataset&&t.dataset.sel){
     if(t.checked)U.sel.add(t.dataset.sel);else U.sel.delete(t.dataset.sel);
     let tot=0;U.sel.forEach(id=>{if(S.billing[id])tot+=cents(S.billing[id].amount)});
@@ -1443,7 +1570,7 @@ async function loadAll(){
   if(auth){forceLogout("Sua sessão expirou. Entre de novo.");return}
   const was=U.offline;U.offline=fail;
   if(changed||was!==fail){
-    if(U.sheet&&!(document.activeElement&&$("#sheetRoot").contains(document.activeElement)))reSheet();
+    if(U.sheet&&!$("#sheetRoot .form")&&!(document.activeElement&&$("#sheetRoot").contains(document.activeElement)))reSheet();
     schedule();
   }
 }
