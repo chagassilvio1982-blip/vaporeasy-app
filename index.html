@@ -434,6 +434,20 @@ function dayBar(){
   '<input type="date" id="dayin" value="'+U.day+'" aria-label="Escolher data"><button class="btn ghost" data-act="day" data-n="1" aria-label="Próximo dia">›</button>'+
   '<button class="btn sm" data-act="day-today">Hoje</button></div>'+calHtml()+'</div>';
 }
+/* Atendimento finalizado ligado a uma cobrança (mensalidade não tem). */
+function apptOfCharge(id){const r=S.billing[id]||{},k=S.appts[id]?id:r.apptId,a=S.appts[k];return a&&a.status==="done"?k:""}
+async function cancelCharge(b,withAppt){
+  const id=b.dataset.id;b.disabled=true;
+  try{
+    await dbFresh("appts","billing");
+    const r=S.billing[id],k=apptOfCharge(id);
+    if(!r||r.status!=="open")throw new Error("Item não está em aberto.");
+    await dbUpd("billing",id,Object.assign({status:"cancelled",cancelledAt:nowLocal()},withAppt?{cancelReason:"Serviço não aconteceu"}:{}));
+    if(withAppt&&k)await dbUpd("appts",k,{status:"cancelled",cancelledAt:nowLocal()});
+    U.sel.delete(id);
+    toast(withAppt?"Cobrança e atendimento cancelados.":"Cobrança cancelada. O atendimento continua na agenda.");SHEETS.billing(r.clientId);render();
+  }finally{b.disabled=false}
+}
 function apptCard(id,a){
   const c=client(a.clientId),v=vehicle(a.vehicleId),s=S.services[a.serviceId]||{name:"Serviço"},t=S.team[a.teamId];
   const place=[c.condo,c.apt].filter(Boolean).join(" · ");
@@ -445,7 +459,8 @@ function apptCard(id,a){
     act='<div class="grow" style="min-width:100%"><input id="note-'+id+'" placeholder="Observação do serviço (opcional)" aria-label="Observação"></div><button class="btn ok" data-act="finish" data-id="'+id+'">Finalizar serviço</button>';
   }else if(a.status==="done"){
     act='<span class="muted small">Finalizado '+esc((a.doneAt||"").slice(11,16))+(a.techNote?" · "+esc(a.techNote):"")+"</span>";
-    if(U.admin&&!U.tech)act+=S.billing[id]?'<span class="chip '+(S.billing[id].status==="open"?"open":"paid")+'">'+esc(BSTATUS[S.billing[id].status]||"")+"</span>":'<span class="chip bad">A lançar no financeiro</span>';
+    if(U.admin&&!U.tech)act+=S.billing[id]?'<span class="chip '+(S.billing[id].status==="open"?"open":S.billing[id].status==="cancelled"?"bad":"paid")+'">'+esc(S.billing[id].status==="cancelled"?"Sem cobrança":BSTATUS[S.billing[id].status]||"")+"</span>":'<span class="chip bad">A lançar no financeiro</span>';
+    if(U.admin&&!U.tech&&!(S.billing[id]&&S.billing[id].status==="paid"))act+='<button class="btn sm danger ghost" data-act="cancel-done" data-id="'+id+'">Cancelar atendimento</button>';
   }
   const end=minutesOf(a.start)+(a.minutes||60);
   return '<article class="card appt s-'+a.status+'"><div class="time">'+esc(a.start.slice(11,16))+"<small>até "+pad2(Math.floor(end/60)%24)+":"+pad2(end%60)+"</small></div><div class=\"grow\">"+
@@ -550,12 +565,13 @@ function vFin(){
       (pm.length?'<button class="btn primary" data-act="gen-mensal">Gerar '+pm.length+" mensalidade"+(pm.length===1?"":"s")+" do mês</button>":"")+
       '</div><p class="muted small" style="margin:8px 0 0">Plano ativo no veículo e visitas restantes: sem custo extra. Fora disso: avulso pelo valor do serviço. Nada é cobrado sem você tocar aqui.</p></div>';
   }
-  h+='<div class="kpis"><div class="kpi main"><span>Faturado no mês</span><b>'+brl(sm.faturado)+'</b></div>'+
-    '<div class="kpi"><span>Já recebido desses itens</span><b>'+brl(sm.recebidoDoMes)+'</b></div><div class="kpi"><span>A receber</span><b>'+brl(sm.aberto)+"</b></div>"+
-    '<div class="kpi"><span>Entrou no caixa</span><b>'+brl(sm.caixa)+'</b></div><div class="kpi"><span>Despesas</span><b>'+brl(sm.despesas)+"</b></div>"+
-    '<div class="kpi" style="grid-column:1/-1"><span>Saldo de caixa (caixa − despesas)</span><b>'+brl(sm.saldo)+"</b></div></div>";
-  h+='<div class="card"><h3>Como os números fecham</h3><table class="t"><tr><td>Faturado = serviços avulsos + mensalidades do mês</td><td>'+brl(sm.faturado)+"</td></tr><tr><td>(−) já recebido desses itens</td><td>"+brl(sm.recebidoDoMes)+"</td></tr><tr><td><b>(=) a receber</b></td><td>"+brl(sm.aberto)+"</td></tr></table>"+
-    '<p class="muted small" style="margin:10px 0 0">Caixa mostra o que entrou neste mês'+(sm.recebidoDeOutros>0?", incluindo "+brl(sm.recebidoDeOutros)+" de meses anteriores":"")+(sm.pagoEmOutroMes>0?"; "+brl(sm.pagoEmOutroMes)+" dos itens deste mês foram pagos em outro mês":"")+". Serviços dentro do plano ("+sm.incluidos+") não geram cobrança extra.</p></div>";
+  const mn=monthLabel(m).split(" ")[0],hasExp=sm.despesas>0,tr=(t,v,b)=>'<tr><td>'+(b?"<b>"+t+"</b>":t)+'</td><td>'+(b?"<b>"+brl(v)+"</b>":brl(v))+"</td></tr>";
+  h+='<div class="kpis"><div class="kpi main"><span>Faturado em '+esc(mn)+'</span><b>'+brl(sm.faturado)+'</b></div>'+
+    '<div class="kpi"><span>Já recebido</span><b>'+brl(sm.recebidoDoMes)+'</b></div><div class="kpi"><span>Falta receber</span><b>'+brl(sm.aberto)+"</b></div></div>"+
+    '<p class="muted small" style="margin:8px 4px 14px">Só serviços e mensalidades de '+esc(mn)+(sm.incluidos?". "+sm.incluidos+(sm.incluidos===1?" serviço":" serviços")+" dentro do plano, sem cobrança extra":"")+".</p>";
+  h+='<div class="card" id="fin-caixa"><h3>Dinheiro que entrou em '+esc(mn)+'</h3><table class="t">'+tr("De serviços de "+esc(mn),sm.caixa-sm.recebidoDeOutros)+tr("De outros meses",sm.recebidoDeOutros)+tr("Total que entrou",sm.caixa,true)+
+    (hasExp?tr("(−) Despesas",sm.despesas)+tr("Sobrou no caixa",sm.saldo,true):"")+"</table>"+
+    '<p class="muted small" style="margin:10px 0 0">Conta pelo dia em que o cliente pagou.'+(sm.pagoEmOutroMes>0?" Dos serviços de "+esc(mn)+", "+brl(sm.pagoEmOutroMes)+" foram pagos em outro mês.":"")+(hasExp?"":" Lance as despesas para ver quanto sobrou.")+"</p></div>";
   h+='<div class="card"><h3>Cobranças por cliente</h3>'+(cl.length?cl.map(([cid,x])=>'<button class="list-item" data-act="open-billing" data-id="'+cid+'"><span><span class="t">'+esc(client(cid).name)+'</span><br><span class="muted small">'+x.n+(x.n===1?" item":" itens")+"</span></span><span style=\"text-align:right\"><span class=\"amt\">"+amtHtml(x)+"</span></span></button>").join(""):'<div class="empty">Nada lançado neste mês.</div>')+"</div>";
   if(ol.length)h+='<div class="card"><h3>Em aberto de meses anteriores</h3><p class="muted small" style="margin:0 0 6px">Não entram nos números deste mês.</p>'+ol.map(([cid,x])=>'<button class="list-item" data-act="open-billing" data-id="'+cid+'"><span><span class="t">'+esc(client(cid).name)+'</span><br><span class="muted small">'+x.n+(x.n===1?" item":" itens")+" · "+Object.keys(x.ms).sort().map(k=>k.slice(5)+"/"+k.slice(0,4)).join(", ")+'</span></span><span class="amt">'+brl(x.open)+' <span class="chip open">aberto</span></span></button>').join("")+"</div>";
   h+=qCardHtml();
@@ -761,7 +777,8 @@ async function docPdf(id,share){
 async function monthReportPages(m){
   const logo=await pdfLogo(),st=S.settings.main||{},sm=summarize(billingRows(),Object.values(S.expenses),m);
   const rows=billingRows().filter(r=>r.competence===m&&(r.status==="open"||r.status==="paid"||r.status==="included"));
-  const done=Object.values(S.appts).filter(a=>a.status==="done"&&(a.start||"").slice(0,7)===m).length;
+  const qt={cob:0,inc:0,sem:0,lan:0};let done=0;
+  for(const [id,a] of Object.entries(S.appts)){if(a.status!=="done"||(a.start||"").slice(0,7)!==m)continue;done++;const b=S.billing[id];qt[!b?"lan":b.status==="included"?"inc":b.status==="cancelled"?"sem":"cob"]++}
   const byC={},bySv={};
   for(const r of rows){
     if(r.status!=="included"){const x=byC[r.clientId]=byC[r.clientId]||{n:0,open:0,paid:0};x.n++;x[r.status]+=Number(r.amount)||0}
@@ -776,7 +793,7 @@ async function monthReportPages(m){
   const page=()=>{const cv=document.createElement("canvas");cv.width=PDF_W;cv.height=PDF_H;c=cv.getContext("2d");pages.push(cv);c.fillStyle="#fff";c.fillRect(0,0,PDF_W,PDF_H);
     const g=c.createLinearGradient(0,0,PDF_W,0);g.addColorStop(0,PDF_C.navy);g.addColorStop(1,PDF_C.cyan);c.fillStyle=g;c.fillRect(0,0,PDF_W,16);y=80};
   const need=h=>{if(y+h>BOT){page()}};
-  const h2=t=>{need(110);y+=30;c.textAlign="left";c.fillStyle=PDF_C.navy;pdfFont(c,32,true);c.fillText(t,L,y);y+=18;c.strokeStyle=PDF_C.cyan;c.lineWidth=3;c.beginPath();c.moveTo(L,y);c.lineTo(L+90,y);c.stroke();y+=34};
+  const h2=t=>{need(190);y+=30;c.textAlign="left";c.fillStyle=PDF_C.navy;pdfFont(c,32,true);c.fillText(t,L,y);y+=18;c.strokeStyle=PDF_C.cyan;c.lineWidth=3;c.beginPath();c.moveTo(L,y);c.lineTo(L+90,y);c.stroke();y+=34};
   const row=(cols,opt)=>{opt=opt||{};need(52);if(opt.zebra){c.fillStyle=PDF_C.zebra;c.fillRect(L,y-34,R-L,50)}
     cols.forEach(([t,x,al,b,col])=>{c.textAlign=al||"left";c.fillStyle=col||(opt.head?PDF_C.muted:PDF_C.ink);pdfFont(c,opt.head?22:25,b||opt.head);let tx=String(t);const mw=al==="left"||!al?(opt.mw||560):400;while(c.measureText(tx).width>mw&&tx.length>3)tx=tx.slice(0,-2);if(tx!==String(t))tx=tx.slice(0,-1)+"…";c.fillText(tx,x,y)});y+=50};
   page();
@@ -785,13 +802,19 @@ async function monthReportPages(m){
   c.fillStyle=PDF_C.cyan;pdfFont(c,34,true);c.fillText(cap(monthLabel(m)),R,156);
   c.fillStyle=PDF_C.muted;pdfFont(c,22,false);c.fillText("Gerado em "+dBR(todayStr()),R,192);
   y=250;
-  const kp=[["Faturado no mês",sm.faturado,true],["Já recebido",sm.recebidoDoMes],["A receber",sm.aberto],["Entrou no caixa",sm.caixa],["Despesas",sm.despesas],["Saldo de caixa",sm.saldo]];
+  const mn=monthLabel(m).split(" ")[0],kp=[["Faturado em "+mn,sm.faturado,true],["Já recebido",sm.recebidoDoMes],["Falta receber",sm.aberto]];
   const bw=(R-L-40)/3,bh=130;
   kp.forEach(([t,v,main],i)=>{const x=L+(i%3)*(bw+20),yy=y+Math.floor(i/3)*(bh+20);pdfRR(c,x,yy,bw,bh,16);c.fillStyle=main?PDF_C.navy:PDF_C.zebra;c.fill();c.strokeStyle=PDF_C.line;c.lineWidth=2;if(!main)c.stroke();
     c.textAlign="left";c.fillStyle=main?"#cfe6f7":PDF_C.muted;pdfFont(c,22,false);c.fillText(t,x+22,yy+44);c.fillStyle=main?"#fff":PDF_C.ink;pdfFont(c,36,true);c.fillText(brl(v),x+22,yy+98)});
-  y+=2*(bh+20)+20;
+  y+=bh+50;
   c.textAlign="left";c.fillStyle=PDF_C.ink;pdfFont(c,24,false);
-  c.fillText(done+" atendimento"+(done===1?"":"s")+" finalizado"+(done===1?"":"s")+" · "+cl.length+" cliente"+(cl.length===1?"":"s")+" com lançamentos · "+sm.incluidos+" serviço"+(sm.incluidos===1?"":"s")+" dentro do plano",L,y);y+=30;
+  c.fillText(done+" atendimento"+(done===1?"":"s")+" finalizado"+(done===1?"":"s")+" em "+mn+":",L,y);y+=34;
+  c.fillStyle=PDF_C.muted;c.fillText([[qt.cob,"com cobrança"],[qt.inc,"dentro do plano"],[qt.sem,"sem cobrança"],[qt.lan,"a lançar"]].filter(x=>x[0]).map(x=>x[0]+" "+x[1]).join(" · ")||"—",L,y);y+=26;
+  h2("Dinheiro que entrou em "+mn);y+=8;
+  row([["De serviços de "+mn,L],[brl(sm.caixa-sm.recebidoDeOutros),R,"right"]],{zebra:true});
+  row([["De outros meses",L],[brl(sm.recebidoDeOutros),R,"right"]]);
+  row([["Total que entrou",L,"left",true],[brl(sm.caixa),R,"right",true]],{zebra:true});
+  if(sm.despesas>0){row([["(−) Despesas",L],[brl(sm.despesas),R,"right"]]);row([["Sobrou no caixa",L,"left",true],[brl(sm.saldo),R,"right",true]],{zebra:true})}
   h2("Por cliente");
   row([["Cliente",L],["Itens",L+640,"right"],["Pago",L+850,"right"],["Em aberto",R,"right"]],{head:true});
   cl.forEach(([cid,x],i)=>row([[client(cid).name,L],[x.n,L+640,"right"],[x.paid?brl(x.paid):"—",L+850,"right"],[x.open?brl(x.open):"—",R,"right",true,x.open?"#b4541a":PDF_C.ink]],{zebra:i%2===0,mw:520}));
@@ -1072,7 +1095,7 @@ const SHEETS={
       return '<div class="check">'+(can?'<input type="checkbox" data-sel="'+r.id+'"'+(sel?" checked":"")+' aria-label="Selecionar item">':'<span style="width:22px"></span>')+
         '<div class="grow"><div style="font-weight:600">'+esc(r.desc)+'</div><div class="muted small">'+dBR(r.date)+" · "+esc(v.label)+'</div><div style="margin-top:4px"><span class="chip '+(r.status==="cancelled"?"bad":r.status)+'">'+BSTATUS[r.status]+"</span> "+docs+"</div>"+
         (r.discount>0?'<div class="muted small">Desconto '+brl(r.discount)+(r.discountReason?" · "+esc(r.discountReason):"")+"</div>":"")+
-        (r.status==="open"?'<div class="actions" style="margin-top:6px"><button class="btn sm ghost" data-act="discount" data-id="'+r.id+'">Aplicar desconto</button><button class="btn sm ghost danger" data-act="cancel-charge" data-id="'+r.id+'">Cancelar cobrança</button></div><div id="disc-'+r.id+'" hidden class="form" style="margin-top:8px"><div class="two keep"><label>Desconto (R$)<input type="number" step="0.01" min="0" id="dv-'+r.id+'" value="'+(r.discount||"")+'"></label><label>Motivo<input id="dr-'+r.id+'" value="'+esc(r.discountReason||"")+'" placeholder="Autorizado por…"></label></div><button class="btn primary sm" data-act="save-discount" data-id="'+r.id+'">Salvar desconto</button></div>':"")+"</div>"+
+        (r.status==="open"?'<div class="actions" style="margin-top:6px"><button class="btn sm ghost" data-act="discount" data-id="'+r.id+'">Aplicar desconto</button><button class="btn sm ghost danger" data-act="cancel-charge" data-id="'+r.id+'">Cancelar cobrança</button></div>'+(apptOfCharge(r.id)?'<div id="cc-'+r.id+'" hidden class="note info" style="margin-top:8px"><b>O serviço aconteceu?</b><div class="actions" style="margin-top:8px"><button class="btn sm" data-act="cancel-charge-only" data-id="'+r.id+'">Sim, cancelar só a cobrança</button><button class="btn sm danger" data-act="cancel-charge-appt" data-id="'+r.id+'">Não, tirar também da agenda</button><button class="btn sm ghost" data-act="cancel-charge" data-id="'+r.id+'">Voltar</button></div></div>':"")+'<div id="disc-'+r.id+'" hidden class="form" style="margin-top:8px"><div class="two keep"><label>Desconto (R$)<input type="number" step="0.01" min="0" id="dv-'+r.id+'" value="'+(r.discount||"")+'"></label><label>Motivo<input id="dr-'+r.id+'" value="'+esc(r.discountReason||"")+'" placeholder="Autorizado por…"></label></div><button class="btn primary sm" data-act="save-discount" data-id="'+r.id+'">Salvar desconto</button></div>':"")+"</div>"+
         '<div class="amt">'+(r.status==="included"?"incluso":brl(r.amount))+"</div></div>";
     }).join("");
     const docs=Object.entries(S.docs).filter(([,d])=>d.clientId===cid).sort((a,b)=>(b[1].createdAt||"").localeCompare(a[1].createdAt||"")).slice(0,30);
@@ -1080,6 +1103,7 @@ const SHEETS={
       (rows.length?items:'<div class="empty">Nada cobrável para este cliente.</div>')+
       '<div class="sep" style="margin:12px 0"></div><div class="row sb"><strong>Selecionado</strong><span class="amt" id="seltotal">'+brl(total/100)+"</span></div>"+
       '<div class="form" style="margin-top:10px"><label>Forma de pagamento<select id="b-method"><option>Pix</option><option>Dinheiro</option><option>Cartão</option><option>Transferência</option></select></label>'+
+      '<label>Em que dia o cliente pagou?<input type="date" id="b-date" value="'+todayStr()+'" max="'+todayStr()+'"></label>'+
       '<button class="btn ok full" data-act="mark-paid" data-id="'+cid+'">Registrar recebimento</button>'+
       '<div class="two keep"><button class="btn" data-act="make-doc" data-id="'+cid+'">Gerar cobrança</button><button class="btn" data-act="make-doc" data-id="'+cid+'" data-paid="1">Gerar recibo</button></div></div>'+
       (docs.length?'<div class="sep" style="margin:14px 0"></div><h3>Documentos emitidos</h3><p class="muted small" style="margin-top:-4px">Toque em um documento para ver, baixar ou reenviar.</p>'+docs.map(([id,d])=>'<button class="list-item" data-act="view-doc" data-id="'+id+'"><span><span class="t">'+(d.kind==="recibo"?"Recibo":"Cobrança")+'</span><br><span class="muted small">'+dBR((d.createdAt||"").slice(0,10))+" · "+d.items.length+(d.items.length===1?" item":" itens")+"</span></span><span class=\"amt\">"+brl(d.total)+"</span></button>").join(""):""),"billing",cid);
@@ -1373,7 +1397,23 @@ const ACT={
     await dbUpd("billing",id,{discount:x.discount,discountReason:reason,amount:x.amount});
     toast("Desconto salvo.");SHEETS.billing(r.clientId);render();
   }),
+  "cancel-charge-only":b=>run(()=>cancelCharge(b,false)),
+  "cancel-charge-appt":b=>run(()=>cancelCharge(b,true)),
+  "cancel-done":b=>{
+    const id=b.dataset.id,bl=S.billing[id];
+    if(bl&&bl.status==="paid"){toast("Este atendimento já está pago. Não dá para cancelar por aqui.",true);return}
+    if(b.dataset.armed!=="1"){const t=b.textContent;b.dataset.armed="1";b.textContent=bl&&bl.status==="open"?"Toque de novo: cancela também a cobrança":"Toque de novo para cancelar";setTimeout(()=>{b.dataset.armed="";b.textContent=t},4000);return}
+    run(async()=>{
+      await dbFresh("appts","billing");
+      const a=S.appts[id],r=S.billing[id];
+      if(!a||a.status!=="done"||(r&&r.status==="paid")){render();throw new Error("Este atendimento mudou. Confira de novo.")}
+      if(r&&r.status!=="cancelled")await dbUpd("billing",id,{status:"cancelled",cancelledAt:nowLocal(),cancelReason:"Atendimento cancelado"});
+      await dbUpd("appts",id,{status:"cancelled",cancelledAt:nowLocal()});
+      toast(r&&r.status!=="cancelled"?"Atendimento e cobrança cancelados.":"Atendimento cancelado.");render();
+    });
+  },
   "cancel-charge":b=>{
+    const q=$("#cc-"+b.dataset.id);if(q){q.hidden=!q.hidden;return}
     if(b.dataset.armed!=="1"){b.dataset.armed="1";b.textContent="Toque de novo para cancelar";setTimeout(()=>{b.dataset.armed="";b.textContent="Cancelar cobrança"},3000);return}
     run(async()=>{const id=b.dataset.id,r=S.billing[id];if(!r||r.status!=="open")throw new Error("Item não está em aberto.");await dbUpd("billing",id,{status:"cancelled",cancelledAt:nowLocal()});toast("Cobrança cancelada.");SHEETS.billing(r.clientId);render()});
   },
@@ -1381,8 +1421,12 @@ const ACT={
     const cid=b.dataset.id,ids=[...U.sel].filter(id=>S.billing[id]&&S.billing[id].clientId===cid);
     if(!ids.length)throw new Error("Selecione os itens recebidos.");
     for(const id of ids)if(S.billing[id].status!=="open")throw new Error("Há item que não está em aberto. Desmarque e tente de novo.");
-    const method=$("#b-method").value;b.disabled=true;
-    for(const id of ids)await dbUpd("billing",id,{status:"paid",paidAt:nowLocal(),method});
+    const method=$("#b-method").value,pd=$("#b-date").value;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(pd))throw new Error("Informe o dia em que o cliente pagou.");
+    if(pd>todayStr())throw new Error("O dia do pagamento não pode ser no futuro.");
+    b.disabled=true;
+    const paidAt=pd===todayStr()?nowLocal():pd+"T12:00";
+    try{for(const id of ids)await dbUpd("billing",id,{status:"paid",paidAt,method})}finally{b.disabled=false}
     U.sel=new Set();toast("Recebimento registrado.");SHEETS.billing(cid);render();
   }),
   "make-doc":b=>run(async()=>{
